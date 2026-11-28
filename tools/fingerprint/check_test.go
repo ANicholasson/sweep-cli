@@ -41,8 +41,10 @@ Delete
 const fixedText = `Chosen fix.
 The Fingerprint rule holds.
 A Candidate that changed since the Plan is never removed.
-Trash and Delete can each take a Candidate that still matches the Plan.
-A changed Candidate can be a Skip.
+Rename the Candidate aside inside its Root, re-check that moved tree, then remove it or move it back.
+Trash and Delete can each take a moved tree that still matches the Plan.
+A changed Candidate is moved back.
+A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 `
 
 func TestRealDesign(t *testing.T) {

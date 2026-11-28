@@ -32,7 +32,11 @@ Delete
 
 ## Chosen fix
 
-Make the re-check and the removal one step. A Candidate whose Fingerprint no longer matches is a Skip. The other actor cannot change the Candidate between the comparison and the removal.
+Rename the Candidate aside inside its Root. Re-check that moved tree. Then remove it or move it back. A change to the original path after the rename is not a change to the moved tree.
+
+A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
+
+The fix is not applied to Clean. The change to Clean is still to do, in issue #66. The decision is recorded in [docs/adr/0004-recheck-the-candidate-renamed-aside.md](../../docs/adr/0004-recheck-the-candidate-renamed-aside.md).
 
 `go run ./tools/fingerprint -fixed` prints this and exits 0.
 
@@ -40,11 +44,11 @@ Make the re-check and the removal one step. A Candidate whose Fingerprint no lon
 Chosen fix.
 The Fingerprint rule holds.
 A Candidate that changed since the Plan is never removed.
-Trash and Delete can each take a Candidate that still matches the Plan.
-A changed Candidate can be a Skip.
+Rename the Candidate aside inside its Root, re-check that moved tree, then remove it or move it back.
+Trash and Delete can each take a moved tree that still matches the Plan.
+A changed Candidate is moved back.
+A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 ```
-
-The fix is not applied to Clean.
 
 ## Broken variant
 

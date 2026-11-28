@@ -31,7 +31,7 @@ func run(args []string) (int, string) {
 	fs := flag.NewFlagSet("fingerprint", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	brokenFlag := fs.Bool("broken", false, "no re-check")
-	fixedFlag := fs.Bool("fixed", false, "re-check and removal as one step")
+	fixedFlag := fs.Bool("fixed", false, "rename aside, re-check the moved tree, then remove or move back")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*brokenFlag && *fixedFlag) {
 		return 2, "usage: fingerprint [-broken | -fixed]\n"
 	}
@@ -40,7 +40,7 @@ func run(args []string) (int, string) {
 	case *brokenFlag:
 		d = noRecheck
 	case *fixedFlag:
-		d = recheckAndTake
+		d = renameAside
 	}
 	return check(d)
 }
