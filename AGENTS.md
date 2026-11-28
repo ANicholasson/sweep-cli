@@ -29,6 +29,8 @@ The gate is the one check:
 
 It runs on Linux, Windows and macOS for every pull request. [The gate](README.md#the-gate) in the README lists its steps.
 
+Re-run `go run ./tools/fingerprint` when the clean feature changes. It is the formal check of the Fingerprint rule. The result is recorded in `tools/fingerprint/result.md`.
+
 A change is done when the gate passes and the pull request shows the evidence.
 
 Before calling a change done, prove its behaviour with the skill in `.cursor/skills/verify-sweep/` and put the evidence it keeps in the pull request.

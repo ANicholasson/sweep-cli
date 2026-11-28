@@ -254,4 +254,14 @@ It stops at the first step that fails and exits non-zero:
    the other and compares each Size with `du`, so `git` and `du` must be on
    the PATH. Git Bash brings both on Windows.
 
+Re-run the Fingerprint check when the clean feature changes.
+
+    go run ./tools/fingerprint
+
+It exits 0 when a Candidate that changed since the Plan is never
+removed. Trash and Delete are both in the check.
+`go run ./tools/fingerprint -broken` drops the re-check and exits
+non-zero. The result is recorded in
+[tools/fingerprint/result.md](tools/fingerprint/result.md).
+
 A change is done when the gate passes.

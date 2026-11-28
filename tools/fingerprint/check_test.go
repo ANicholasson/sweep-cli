@@ -1,0 +1,96 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+const realText = `Real design.
+The Fingerprint rule does not hold.
+A Candidate that changed since the Plan was removed.
+
+Trash
+write the Plan
+re-check the Fingerprint
+the other actor changes the Candidate
+Trash
+
+Delete
+write the Plan
+re-check the Fingerprint
+the other actor changes the Candidate
+Delete
+`
+
+const brokenText = `Broken variant.
+The Fingerprint rule does not hold.
+A Candidate that changed since the Plan was removed.
+
+Trash
+write the Plan
+the other actor changes the Candidate
+Trash
+
+Delete
+write the Plan
+the other actor changes the Candidate
+Delete
+`
+
+const fixedText = `Chosen fix.
+The Fingerprint rule holds.
+A Candidate that changed since the Plan is never removed.
+Trash and Delete can each take a Candidate that still matches the Plan.
+A changed Candidate can be a Skip.
+`
+
+func TestRealDesign(t *testing.T) {
+	code, text := run(nil)
+	if code != 1 || text != realText {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+}
+
+func TestBrokenVariant(t *testing.T) {
+	code, text := run([]string{"-broken"})
+	if code != 1 || text != brokenText {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+	if strings.Contains(text, "re-check the Fingerprint") {
+		t.Fatal("the broken variant re-checks the Fingerprint")
+	}
+}
+
+func TestChosenFix(t *testing.T) {
+	code, text := run([]string{"-fixed"})
+	if code != 0 || text != fixedText {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"-broken", "-fixed"},
+		{"elsewhere"},
+		{"-nope"},
+	} {
+		code, text := run(args)
+		if code != 2 || !strings.HasPrefix(text, "usage:") {
+			t.Fatalf("run %q exit %d\n%s", args, code, text)
+		}
+	}
+}
+
+func TestResultRecordsTheCheck(t *testing.T) {
+	body, err := os.ReadFile("result.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	for _, part := range []string{realText, brokenText, fixedText} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("result.md does not record:\n%s", part)
+		}
+	}
+}
