@@ -896,7 +896,7 @@ func TestADamagedRepositoryInsideAReadableOneIsNotACandidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("git rev-parse: %v", err)
 	}
-	if filepath.Clean(strings.TrimSpace(string(probe))) != filepath.Clean(outer) {
+	if !sameDir(t, strings.TrimSpace(string(probe)), outer) {
 		t.Fatalf("git answers from %s, want %s", strings.TrimSpace(string(probe)), outer)
 	}
 
