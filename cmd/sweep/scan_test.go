@@ -495,6 +495,69 @@ func TestANestedRepositoryKeepsAWorktreeFromTheScan(t *testing.T) {
 	}
 }
 
+func TestARootThatIsAWorktreeIsNotACandidate(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	projects := filepath.Join(dir, "projects")
+
+	holds := func(stdout string) bool {
+		t.Helper()
+		var out scanJSON
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range out.Candidates {
+			if sameDir(t, c.Path, kept) {
+				return true
+			}
+		}
+		return false
+	}
+	fromRoot := b.run(t, kept, "scan", "--json", "--no-shared-caches")
+	if fromRoot.status != 0 || fromRoot.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", fromRoot.status, fromRoot.stderr)
+	}
+	if holds(fromRoot.stdout) {
+		t.Fatalf("the current directory is a Candidate:\n%s", fromRoot.stdout)
+	}
+	named := b.run(t, dir, "scan", "--json", "--no-shared-caches", kept)
+	if named.status != 0 || holds(named.stdout) {
+		t.Fatalf("naming the worktree as a Root lists it:\n%s", named.stdout)
+	}
+	parent := b.run(t, dir, "scan", "--json", "--no-shared-caches", projects)
+	if parent.status != 0 || !holds(parent.stdout) {
+		t.Fatalf("a worktree beneath the Root is missing:\n%s", parent.stdout)
+	}
+	both := b.run(t, dir, "scan", "--json", "--no-shared-caches", kept, projects)
+	if both.status != 0 {
+		t.Fatalf("exit %d, stderr %q", both.status, both.stderr)
+	}
+	var out scanJSON
+	if err := json.Unmarshal([]byte(both.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, kept) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("kept is listed %d times, want once\n%s", n, both.stdout)
+	}
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, kept, "clean", "--dry-run", "--plan", planPath, "--all")
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	for _, c := range decodePlan(t, planPath).Candidates {
+		if sameDir(t, c.Path, kept) {
+			t.Fatalf("the Plan holds the Root %s", kept)
+		}
+	}
+}
+
 func TestASecondSpellingOfACandidateDoesNotChangeLastUsed(t *testing.T) {
 	b := build(t)
 	top := t.TempDir()

@@ -77,8 +77,8 @@ type Settings struct {
 // the Git rule keeps is not a Candidate. A path git could not answer about
 // is recorded in Unanswered and is not a Candidate. A linked worktree is a
 // Candidate when the Git port says it can be reclaimed, even though it holds
-// files git tracks. The repository's main worktree is not one. The Scan does
-// not enter a worktree it lists.
+// files git tracks. The repository's main worktree is not one, and neither
+// is a Root. The Scan does not enter a worktree it lists.
 //
 // When SharedCaches is set, each InSharedCache Rule adds its directory on
 // this operating system as a Root, after the Roots the caller gave, and
@@ -355,6 +355,13 @@ func (s *scanner) enter(root, path string) {
 		return
 	}
 	if s.walked[space.File] {
+		// A Root that is a worktree was walked and not listed. A later Root
+		// that contains it can still list it.
+		if path != root {
+			if entries, err := s.files.List(path); err == nil {
+				s.asWorktree(root, path, entries)
+			}
+		}
 		return
 	}
 	s.walked[space.File] = true
@@ -363,8 +370,7 @@ func (s *scanner) enter(root, path string) {
 		s.unread(path, err)
 		return
 	}
-	if s.hasWorktree && linkedGitFile(entries) && s.git.Reclaimable(path) {
-		s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", false)
+	if s.asWorktree(root, path, entries) {
 		return
 	}
 	for _, e := range entries {
@@ -627,6 +633,17 @@ func linkedWorktree(ecosystems []domain.Ecosystem) (recogniser, bool) {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.ecosystem), strings.ToLower(b.ecosystem)), cmp.Compare(a.ecosystem, b.ecosystem))
 	})
 	return found[0], true
+}
+
+// asWorktree records path when it is a linked worktree the Git port can
+// reclaim. The Root itself is never a Candidate. It reports whether path
+// was recorded, so the walk does not enter it.
+func (s *scanner) asWorktree(root, path string, entries []Entry) bool {
+	if path == root || !s.hasWorktree || !linkedGitFile(entries) || !s.git.Reclaimable(path) {
+		return false
+	}
+	s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", false)
+	return true
 }
 
 func linkedGitFile(entries []Entry) bool {
