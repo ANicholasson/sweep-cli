@@ -32,6 +32,10 @@ type Result struct {
 	// inside a Candidate, and again through the Root that holds the
 	// Candidate, is in it twice.
 	Unreadable []Unreadable
+	// Unanswered is every path the Git rule kept because git is missing or
+	// could not answer, in the order the Scan met them. A Scan with any is
+	// incomplete. Those paths are not Candidates.
+	Unanswered []string
 	// DockerData is the space Docker images and build cache hold, or why
 	// it could not be read. It is never a Candidate.
 	DockerData domain.DockerData
@@ -70,7 +74,8 @@ type Settings struct {
 
 // Scan looks beneath each Root for the directories that the InProject Rules
 // of the Ecosystems recognise, and measures the Size of each. A directory
-// the Git rule keeps is not a Candidate.
+// the Git rule keeps is not a Candidate. A path git could not answer about
+// is recorded in Unanswered and is not a Candidate.
 //
 // When SharedCaches is set, each InSharedCache Rule adds its directory on
 // this operating system as a Root, after the Roots the caller gave, and
@@ -108,7 +113,8 @@ type Settings struct {
 // own mark, not an Unreadable path, so a Scan that cannot reach Docker is
 // still complete.
 //
-// It cannot fail. What it could not read is in the Result.
+// It cannot fail. What it could not read, and every path git could not
+// answer about, is in the Result.
 func Scan(files Files, git safety.Git, docker Docker, roots []domain.Root, ecosystems []domain.Ecosystem, now time.Time, settings Settings) Result {
 	s := scanner{
 		files:   files,
@@ -141,7 +147,7 @@ func Scan(files Files, git safety.Git, docker Docker, roots []domain.Root, ecosy
 		skip[f.id] = true
 	}
 	s.stamp(candidates, skip, now, settings.StaleAfter)
-	return Result{Roots: slices.Clone(roots), Added: added, Candidates: candidates, Unreadable: s.unreadable, DockerData: docker.Data(), StaleAfter: settings.StaleAfter}
+	return Result{Roots: slices.Clone(roots), Added: added, Candidates: candidates, Unreadable: s.unreadable, Unanswered: s.unanswered, DockerData: docker.Data(), StaleAfter: settings.StaleAfter}
 }
 
 func (s *scanner) placeCaches(ecosystems []domain.Ecosystem, home string, given []domain.Root) []domain.Root {
@@ -311,6 +317,7 @@ type scanner struct {
 
 	found      []found
 	unreadable []Unreadable
+	unanswered []string
 }
 
 type placed struct {
@@ -370,7 +377,12 @@ func (s *scanner) candidate(root string, dir Entry, r recogniser, project string
 		return
 	}
 	s.listed[space.File] = true
-	if safety.Keeps(s.git, dir.Path) {
+	state := s.git.State(dir.Path)
+	if state == safety.Tracked {
+		return
+	}
+	if state != safety.Outside && state != safety.Untracked {
+		s.unanswered = append(s.unanswered, dir.Path)
 		return
 	}
 	s.found = append(s.found, found{space.File, domain.Candidate{

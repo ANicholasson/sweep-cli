@@ -25,6 +25,9 @@ type Work struct {
 	Nested []string
 	// Broken reports Unknown for every path, as when the git binary is missing.
 	Broken bool
+	// Unreadable is a repository whose .git git cannot read. A path beneath
+	// Repo is Unknown. A path outside it is judged as if Repo were absent.
+	Unreadable bool
 }
 
 // Git is the fake of safety.Git. The zero value reports Outside for every
@@ -40,18 +43,23 @@ var _ safety.Git = Git{}
 // NewGit answers from work. A directory that holds a tracked file is
 // Tracked, whether the enclosing repository or a nested one tracks it.
 // Any other directory inside a work tree is Untracked, and a directory
-// outside every work tree is Outside.
+// outside every work tree is Outside. A directory beneath an Unreadable
+// repository is Unknown.
 func NewGit(top string, work Work) Git {
 	g := Git{broken: work.Broken}
 	if work.Broken {
 		return g
 	}
 	var repos []string
-	if work.Repo != "" {
+	if work.Repo != "" && !work.Unreadable {
 		repos = append(repos, joinUnder(top, work.Repo))
 	}
 	for _, repo := range work.Nested {
 		repos = append(repos, joinUnder(top, repo))
+	}
+	var blind string
+	if work.Unreadable && work.Repo != "" {
+		blind = joinUnder(top, work.Repo)
 	}
 	tracked := map[string]bool{}
 	for _, file := range work.Tracked {
@@ -60,6 +68,8 @@ func NewGit(top string, work Work) Git {
 	answers := map[string]safety.State{}
 	consider := func(dir string) {
 		switch {
+		case blind != "" && within(dir, blind):
+			answers[dir] = safety.Unknown
 		case holdsTracked(dir, tracked):
 			answers[dir] = safety.Tracked
 		case insideAny(dir, repos):

@@ -206,6 +206,9 @@ cmd_run() {
 	mkdir -p "$out"
 	{
 		printf 'cwd: %s\n' "$dir"
+		if [ -n "${SWEEP_VERIFY_PATH+x}" ]; then
+			printf 'env: PATH=%s\n' "$SWEEP_VERIFY_PATH"
+		fi
 		printf 'argv: sweep'
 		# A missing printf argument is treated as empty, which would record
 		# `argv: sweep ''` when sweep was run with no arguments.
@@ -229,7 +232,11 @@ cmd_run() {
 	case ${USERPROFILE:-} in
 	"$run"/*) profile=$USERPROFILE ;;
 	esac
-	(cd "$dir" && HOME="$home" USERPROFILE="$profile" "$(exe "$run" sweep)" "$@") > "$out/stdout" 2> "$out/stderr"
+	child_path=$PATH
+	if [ -n "${SWEEP_VERIFY_PATH+x}" ]; then
+		child_path=$SWEEP_VERIFY_PATH
+	fi
+	(cd "$dir" && HOME="$home" USERPROFILE="$profile" PATH="$child_path" "$(exe "$run" sweep)" "$@") > "$out/stdout" 2> "$out/stderr"
 	status=$?
 	set -e
 	printf '%s\n' "$status" > "$out/status"

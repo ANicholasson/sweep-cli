@@ -24,8 +24,9 @@ type Local struct {
 var _ safety.Git = Local{}
 
 // State runs git ls-files in path. An empty listing inside a work tree is
-// Untracked, a listing is Tracked, and "not a git repository" is Outside.
-// Anything else, including a missing program, is Unknown.
+// Untracked, a listing is Tracked, and "not a git repository" is Outside
+// when no directory from path upward holds a .git entry. A .git entry git
+// cannot read, a missing program, and any other failure are Unknown.
 //
 // A repository nested inside path is a separate work tree. ls-files in path
 // does not list its tracked files, so State asks each nested repository
@@ -66,9 +67,30 @@ func (l Local) ask(path string) safety.State {
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 128 && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
+		if present, unchecked := gitAbove(path); present || unchecked {
+			return safety.Unknown
+		}
 		return safety.Outside
 	}
 	return safety.Unknown
+}
+
+func gitAbove(path string) (present, unchecked bool) {
+	dir := path
+	for {
+		holds, unreadable := gitEntry(dir)
+		if unreadable {
+			return false, true
+		}
+		if holds {
+			return true, false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false, false
+		}
+		dir = parent
+	}
 }
 
 // nested reports Tracked when a repository inside path, and not path

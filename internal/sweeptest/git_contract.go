@@ -79,6 +79,18 @@ func GitContract(t *testing.T, open func(t *testing.T, work Work) (safety.Git, s
 		}
 	})
 
+	t.Run("a path beneath a repository git cannot read is unknown", func(t *testing.T) {
+		unreadable := work
+		unreadable.Unreadable = true
+		git, top := open(t, unreadable)
+		if got := git.State(at(top, "repo/node_modules")); got != safety.Unknown {
+			t.Errorf("State of repo/node_modules = %v, want Unknown", got)
+		}
+		if got := git.State(at(top, "beside/node_modules")); got != safety.Outside {
+			t.Errorf("State of beside/node_modules = %v, want Outside", got)
+		}
+	})
+
 	t.Run("every directory is unknown when git cannot answer", func(t *testing.T) {
 		broken := work
 		broken.Broken = true

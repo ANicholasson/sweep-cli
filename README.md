@@ -65,7 +65,11 @@ the configuration file sets another threshold. A Candidate with no Project
 takes the newest modification inside it. The Scan leaves out a path that
 holds a file git tracks, and a path when git is missing or cannot answer.
 A path outside a work tree is still listed, and so is a path inside one
-that holds nothing git tracks. It leaves out a path on the Ignore list,
+that holds nothing git tracks. When git is missing or cannot answer, the
+table names each kept path under `Git could not answer, so a path it might
+track is not a Candidate`. The JSON lists the same paths in `unanswered`,
+each with the error `git could not answer`. That list is empty when git
+could answer. It leaves out a path on the Ignore list,
 and everything beneath it, from the report. Last used still counts the
 files there, so an Ignore does not by itself make a Candidate Stale. It prints the configuration file it read, or
 `none`, and the Roots it used, and it changes nothing. `--json` prints the
@@ -107,10 +111,11 @@ carries it in `dockerData` (`size` in bytes, and `mark`) and never in
 the Scan still exits zero. The size is the Images total plus the Build
 Cache total from `docker system df`.
 
-The exit status is 0 when the Scan read everything, 1 when something
-beneath a Root could not be read or the output could not be written, and 2
-when the command line is wrong or a Root is not a directory, in which case
-nothing is scanned.
+The exit status is 0 when the Scan read everything and git could answer,
+1 when something beneath a Root could not be read, when git is missing or
+could not answer, or when the output could not be written, and 2 when the
+command line is wrong or a Root is not a directory, in which case nothing
+is scanned.
 
     sweep clean --dry-run [--plan file] [--pick path] [--pick-caches Ecosystem] [--kind Kind] [--ecosystem Name] [--stale-days n] [--all] [--no-shared-caches] [Root...]
 

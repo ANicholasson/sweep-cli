@@ -95,7 +95,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "sweep:", err)
 		return incomplete
 	}
-	if len(result.Unreadable) > 0 {
+	if len(result.Unreadable) > 0 || len(result.Unanswered) > 0 {
 		return incomplete
 	}
 	return done

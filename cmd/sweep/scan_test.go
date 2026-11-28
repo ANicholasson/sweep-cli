@@ -39,6 +39,10 @@ type scanJSON struct {
 		Path  string `json:"path"`
 		Error string `json:"error"`
 	} `json:"unreadable"`
+	Unanswered []struct {
+		Path  string `json:"path"`
+		Error string `json:"error"`
+	} `json:"unanswered"`
 	DockerData *struct {
 		Size *int64 `json:"size"`
 		Mark string `json:"mark"`
@@ -724,6 +728,135 @@ func TestAScanThatCannotReadInsideACandidateListsItAndExitsOne(t *testing.T) {
 	}
 	if len(out.Candidates) != 1 || !sameDir(t, out.Candidates[0].Path, filepath.Join(top, "app", "node_modules")) {
 		t.Errorf("candidates = %+v, want app/node_modules", out.Candidates)
+	}
+}
+
+func TestAScanSaysWhenGitIsMissing(t *testing.T) {
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.config = filepath.Join(dir, "config")
+	b.home = filepath.Join(dir, "home")
+	if err := os.MkdirAll(b.config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "projects")
+	before := listing(t, dir)
+	t.Cleanup(func() {
+		for _, d := range differences(before, listing(t, dir)) {
+			t.Errorf("the Fixture changed during a Scan: %s", d)
+		}
+	})
+	pathDir := t.TempDir()
+	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+pathDir)
+
+	got := b.runWith(t, dir, env, "scan", "--json", root)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	if len(out.Candidates) != 0 {
+		t.Errorf("candidates = %+v, want none", out.Candidates)
+	}
+	if len(out.Unreadable) != 0 {
+		t.Errorf("unreadable = %+v, want none", out.Unreadable)
+	}
+	kept := func(path string) bool {
+		t.Helper()
+		for _, p := range out.Unanswered {
+			if sameDir(t, p.Path, path) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range key.Candidates {
+		if !kept(filepath.Join(dir, filepath.FromSlash(want.Path))) {
+			t.Errorf("%s is not named as a path git could not answer about", want.Path)
+		}
+	}
+	tracked := filepath.Join(dir, "projects", "tracked-app", "node_modules")
+	if !kept(tracked) {
+		t.Errorf("the tracked node_modules is not named, and git could not answer about it")
+	}
+	for _, u := range out.Unanswered {
+		if u.Error != "git could not answer" {
+			t.Errorf("unanswered %s error = %q, want git could not answer", u.Path, u.Error)
+		}
+	}
+
+	table := b.runWith(t, dir, env, "scan", root)
+	if table.status != 1 || table.stderr != "" {
+		t.Fatalf("sweep scan: exit status %d, stderr %q, want 1", table.status, table.stderr)
+	}
+	if !strings.Contains(table.stdout, "No Candidates.\n") {
+		t.Errorf("the table is\n%s\nwant No Candidates.", table.stdout)
+	}
+	if !strings.Contains(table.stdout, "Git could not answer, so a path it might track is not a Candidate\n") {
+		t.Errorf("the table is\n%s\nwant the git section", table.stdout)
+	}
+	if !strings.Contains(table.stdout, "\n  "+tracked+"\n") {
+		t.Errorf("the table does not name %s", tracked)
+	}
+}
+
+func TestAPathBeneathAnUnreadableGitIsNotACandidate(t *testing.T) {
+	b := build(t)
+	top := t.TempDir()
+	for _, rel := range []string{
+		"broken/package.json",
+		"broken/node_modules/a.js",
+		"open/package.json",
+		"open/node_modules/b.js",
+	} {
+		p := filepath.Join(top, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	broken := filepath.Join(top, "broken")
+	command(t, "git", "-C", broken, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(broken, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probe := exec.Command("git", "-C", broken, "ls-files")
+	if err := probe.Run(); err == nil {
+		t.Fatal("git read the repository, so this shows nothing")
+	}
+
+	brokenMod := filepath.Join(broken, "node_modules")
+	openMod := filepath.Join(top, "open", "node_modules")
+	got := b.run(t, top, "scan", "--json", top)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, brokenMod) {
+			t.Errorf("listed %s, which is beneath a .git git cannot read", c.Path)
+		}
+	}
+	if len(out.Candidates) != 1 || !sameDir(t, out.Candidates[0].Path, openMod) {
+		t.Errorf("candidates = %+v, want %s", out.Candidates, openMod)
+	}
+	if len(out.Unanswered) != 1 || !sameDir(t, out.Unanswered[0].Path, brokenMod) || out.Unanswered[0].Error != "git could not answer" {
+		t.Errorf("unanswered = %+v, want %s", out.Unanswered, brokenMod)
+	}
+
+	table := b.run(t, top, "scan", top)
+	if table.status != 1 {
+		t.Fatalf("table exit status %d, want 1", table.status)
+	}
+	if !strings.Contains(table.stdout, "Git could not answer, so a path it might track is not a Candidate\n") {
+		t.Errorf("the table is\n%s\nwant the git section", table.stdout)
+	}
+	if !strings.Contains(table.stdout, "\n  "+brokenMod+"\n") {
+		t.Errorf("the table does not name %s\n%s", brokenMod, table.stdout)
+	}
+	if !strings.Contains(table.stdout, openMod) {
+		t.Errorf("the table does not list %s\n%s", openMod, table.stdout)
 	}
 }
 

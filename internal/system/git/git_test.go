@@ -31,6 +31,16 @@ func TestLocalPassesTheGitContract(t *testing.T) {
 			repos = append(repos, work.Repo)
 		}
 		repos = append(repos, work.Nested...)
+		if work.Unreadable {
+			for _, relRepo := range repos {
+				repo := filepath.Join(top, filepath.FromSlash(relRepo))
+				git(t, repo, "init", "-q", "-b", "main")
+				if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return Local{}, top
+		}
 		for _, relRepo := range repos {
 			repo := filepath.Join(top, filepath.FromSlash(relRepo))
 			git(t, repo, "init", "-q", "-b", "main")
