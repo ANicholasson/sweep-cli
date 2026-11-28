@@ -136,22 +136,26 @@ func plannedSteps(d design, how removal, from candidate) []step {
 	}
 }
 
-func asideSteps(d design, from candidate) []step {
-	if d != renameAside {
-		return nil
-	}
+func recheckTheMovedTree(from candidate) []step {
 	if from.unmatched {
 		return []step{{actMoveBack, candidate{phase: skipped, unmatched: true}}}
 	}
 	return []step{{actRecheckMoved, candidate{phase: rechecked, unmatched: false}}}
 }
 
+var movedTreeRecheck = recheckTheMovedTree
+
+func asideSteps(d design, from candidate) []step {
+	if d != renameAside {
+		return nil
+	}
+	return movedTreeRecheck(from)
+}
+
 func recheckedSteps(d design, how removal, from candidate) []step {
 	switch d {
-	case recheckThenTake:
+	case recheckThenTake, renameAside:
 		return []step{{how.word(), candidate{phase: takenPhase(how), unmatched: from.unmatched}}}
-	case renameAside:
-		return []step{{how.word(), candidate{phase: takenPhase(how), unmatched: false}}}
 	default:
 		return nil
 	}

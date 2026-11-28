@@ -71,6 +71,41 @@ func TestChosenFix(t *testing.T) {
 	}
 }
 
+func TestARecheckThatPassesAChangedTreeFailsTheFix(t *testing.T) {
+	saved := movedTreeRecheck
+	t.Cleanup(func() { movedTreeRecheck = saved })
+	movedTreeRecheck = func(from candidate) []step {
+		out := recheckTheMovedTree(from)
+		if from.unmatched {
+			out = append(out, step{actRecheckMoved, candidate{phase: rechecked, unmatched: true}})
+		}
+		return out
+	}
+
+	code, text := run([]string{"-fixed"})
+	const want = `Chosen fix.
+The Fingerprint rule does not hold.
+A Candidate that changed since the Plan was removed.
+
+Trash
+write the Plan
+the other actor changes the Candidate
+rename the Candidate aside inside its Root
+re-check the moved tree
+Trash
+
+Delete
+write the Plan
+the other actor changes the Candidate
+rename the Candidate aside inside its Root
+re-check the moved tree
+Delete
+`
+	if code != 1 || text != want {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"-broken", "-fixed"},
