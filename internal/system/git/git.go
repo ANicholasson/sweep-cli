@@ -27,7 +27,8 @@ var _ safety.Git = Local{}
 // Untracked, a listing is Tracked, and "not a git repository" is Outside
 // when no directory from path upward holds a .git entry. A symlink on the
 // way is followed first, because that is the path git searches. A .git
-// entry git cannot read, a missing program, and any other failure are Unknown.
+// entry git cannot read, including one git skipped to answer from a
+// repository above it, a missing program, and any other failure are Unknown.
 //
 // A repository nested inside path is a separate work tree. ls-files in path
 // does not list its tracked files, so State asks each nested repository
@@ -49,18 +50,11 @@ func (l Local) State(path string) safety.State {
 }
 
 func (l Local) ask(path string) safety.State {
-	bin := l.Bin
-	if bin == "" {
-		bin = "git"
-	}
-	cmd := exec.Command(bin,
-		"-c", "core.fsmonitor=",
-		"-c", "core.untrackedCache=false",
-		"-C", path,
-		"ls-files", "-z")
-	cmd.Env = isolatedEnv()
-	out, err := cmd.Output()
+	out, err := l.git(path, "ls-files", "-z")
 	if err == nil {
+		if l.skippedGit(path) {
+			return safety.Unknown
+		}
 		if len(bytes.Trim(out, "\x00")) == 0 {
 			return safety.Untracked
 		}
@@ -74,6 +68,70 @@ func (l Local) ask(path string) safety.State {
 		return safety.Outside
 	}
 	return safety.Unknown
+}
+
+func (l Local) git(dir string, args ...string) ([]byte, error) {
+	bin := l.Bin
+	if bin == "" {
+		bin = "git"
+	}
+	argv := append([]string{
+		"-c", "core.fsmonitor=",
+		"-c", "core.untrackedCache=false",
+		"-C", dir,
+	}, args...)
+	cmd := exec.Command(bin, argv...)
+	cmd.Env = isolatedEnv()
+	return cmd.Output()
+}
+
+// skippedGit reports whether a .git entry below the work tree git answered
+// from is one git did not use. Git skips a .git it cannot read and answers
+// from a repository above it.
+func (l Local) skippedGit(path string) bool {
+	out, err := l.git(path, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false
+	}
+	top, err := filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	if err != nil {
+		return true
+	}
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return true
+	}
+	dir = filepath.Clean(dir)
+	top = filepath.Clean(top)
+	for {
+		if samePath(dir, top) {
+			return false
+		}
+		holds, unreadable := gitEntry(dir)
+		if unreadable || holds {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Lstat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 
 func gitAbove(path string) (present, unchecked bool) {

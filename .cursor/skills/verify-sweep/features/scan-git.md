@@ -10,6 +10,7 @@ When git is missing, or a repository's `.git` entry cannot be read, the Scan kee
 - `unreadable-table` prints the git section with that path, and the sibling row.
 - `symlink-above` keeps `node_modules` out of the Candidates when the path reaches it through a symlink and the unreadable `.git` is above the real directory.
 - `symlink-beside` lists `node_modules` when the unreadable `.git` sits above the symlink and not above the real directory.
+- `nested-damaged` keeps `node_modules` out of the Candidates when its repository is damaged and sits inside a repository git can read.
 
 ## How to get to it (user POV)
 
@@ -58,6 +59,26 @@ ln -s "$L/else" "$L/decoy/jump"
 ```
 
 `git -C "$L/real" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/symlink-above -C "$L" -- scan --json "$L/via/app"`. Exit status `1`. `candidates` has the npm cache and not `$L/via/app/node_modules`. `unanswered` has that path, with the error `git could not answer`. Run `"$H" run "$RUN" scan-git/symlink-beside -C "$L" -- scan --json "$L/decoy/jump/app"`. Exit status `0`. `candidates` has `$L/decoy/jump/app/node_modules` and the npm cache. `unanswered` is `[]`.
+- **Nested damaged repository.** `outer` is a repository git can read. `outer/sub` is a repository inside it, and its `.git/HEAD` is garbage. `outer/sub/node_modules` was tracked there.
+
+```bash
+N="$RUN/scratch/nested-git"
+mkdir -p "$N/outer/sub/node_modules" "$N/outer/other/node_modules"
+printf '{}\n' > "$N/outer/sub/package.json"
+printf 'x\n' > "$N/outer/sub/node_modules/a.js"
+printf 'r\n' > "$N/outer/readme"
+printf '{}\n' > "$N/outer/other/package.json"
+printf 'x\n' > "$N/outer/other/node_modules/b.js"
+git -C "$N/outer" init -q -b main
+git -C "$N/outer" add readme
+git -C "$N/outer" -c user.email=fixture@example.invalid -c user.name=Fixture commit -qm r
+git -C "$N/outer/sub" init -q -b main
+git -C "$N/outer/sub" add node_modules package.json
+git -C "$N/outer/sub" -c user.email=fixture@example.invalid -c user.name=Fixture commit -qm t
+printf 'garbage\n' > "$N/outer/sub/.git/HEAD"
+```
+
+`git -C "$N/outer/sub/node_modules" rev-parse --show-toplevel` prints `$N/outer`. Run `"$H" run "$RUN" scan-git/nested-damaged -C "$N" -- scan --json --no-shared-caches "$N/outer"`. Exit status `1`. `candidates` has `$N/outer/other/node_modules` and not `$N/outer/sub/node_modules`. `unanswered` has `$N/outer/sub/node_modules`, with the error `git could not answer`.
 - **Fixture unchanged.** Every step's `fixture-changes.txt` is empty.
 
 ## Gotchas

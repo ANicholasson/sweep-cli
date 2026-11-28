@@ -860,6 +860,64 @@ func TestAPathBeneathAnUnreadableGitIsNotACandidate(t *testing.T) {
 	}
 }
 
+func TestADamagedRepositoryInsideAReadableOneIsNotACandidate(t *testing.T) {
+	b := build(t)
+	top := t.TempDir()
+	outer := filepath.Join(top, "outer")
+	sub := filepath.Join(outer, "sub")
+	modules := filepath.Join(sub, "node_modules")
+	other := filepath.Join(outer, "other", "node_modules")
+	for _, dir := range []string{modules, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(sub, "package.json"), "{}\n")
+	write(filepath.Join(modules, "a.js"), "x\n")
+	write(filepath.Join(outer, "readme"), "r\n")
+	write(filepath.Join(outer, "other", "package.json"), "{}\n")
+	write(filepath.Join(other, "b.js"), "x\n")
+	command(t, "git", "-C", outer, "init", "-q", "-b", "main")
+	command(t, "git", "-C", outer, "add", "readme")
+	command(t, "git", "-C", outer, "-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-qm", "r")
+	command(t, "git", "-C", sub, "init", "-q", "-b", "main")
+	command(t, "git", "-C", sub, "add", "node_modules", "package.json")
+	command(t, "git", "-C", sub, "-c", "user.email=fixture@example.invalid", "-c", "user.name=Fixture", "commit", "-qm", "t")
+	if err := os.WriteFile(filepath.Join(sub, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := exec.Command("git", "-C", modules, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse: %v", err)
+	}
+	if filepath.Clean(strings.TrimSpace(string(probe))) != filepath.Clean(outer) {
+		t.Fatalf("git answers from %s, want %s", strings.TrimSpace(string(probe)), outer)
+	}
+
+	got := b.run(t, top, "scan", "--json", "--no-shared-caches", outer)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, modules) {
+			t.Errorf("listed %s, which is beneath a .git git cannot read", c.Path)
+		}
+	}
+	if len(out.Candidates) != 1 || !sameDir(t, out.Candidates[0].Path, other) {
+		t.Errorf("candidates = %+v, want %s", out.Candidates, other)
+	}
+	if len(out.Unanswered) != 1 || !sameDir(t, out.Unanswered[0].Path, modules) || out.Unanswered[0].Error != "git could not answer" {
+		t.Errorf("unanswered = %+v, want %s", out.Unanswered, modules)
+	}
+}
+
 func TestASymlinkAncestorDoesNotHideAnUnreadableGit(t *testing.T) {
 	b := build(t)
 	top := t.TempDir()
