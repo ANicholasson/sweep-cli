@@ -88,6 +88,10 @@ func TestValidateRefusesWhatBreaksTheModel(t *testing.T) {
 		"a Shared cache inside another":     {node(), sharing(InSharedCache{MacOS: ".npm"})},
 		"one Windows place in another case": {node(), sharing(InSharedCache{Windows: "appdata/local/npm-cache/_cacache"})},
 		"a macOS cache inside another case": {node(), sharing(InSharedCache{MacOS: ".NPM"})},
+		"two Rules finding linked worktrees": {
+			{Name: "Git", Rules: []Rule{{Kind: Worktree, Reason: "It can be reclaimed.", Where: LinkedWorktree{}}}},
+			{Name: "Alt", Rules: []Rule{{Kind: Worktree, Reason: "It can be reclaimed.", Where: LinkedWorktree{}}}},
+		},
 	}
 	for name, ecosystems := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -11,8 +11,7 @@ type Ecosystem struct {
 type Rule struct {
 	Kind   Kind
 	Reason Reason
-	// Where is an InProject or an InSharedCache, and nothing else compiles.
-	Where where
+	Where  where
 }
 
 // Reason is the sentence a Rule gives for why its Candidates are safe to
@@ -36,10 +35,16 @@ type InSharedCache struct {
 	Split bool
 }
 
+// LinkedWorktree finds a linked git worktree. The repository's main
+// worktree is never a Candidate. The directory is a Candidate only when
+// the Git port says it can be reclaimed.
+type LinkedWorktree struct{}
+
 type where interface{ where() }
 
-func (InProject) where()     {}
-func (InSharedCache) where() {}
+func (InProject) where()      {}
+func (InSharedCache) where()  {}
+func (LinkedWorktree) where() {}
 
 // SharedCache reports whether the Rule finds a Shared cache.
 func (r Rule) SharedCache() bool {

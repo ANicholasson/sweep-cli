@@ -202,6 +202,143 @@ func TestAnUnreadableDirectoryDoesNotHideANestedRepository(t *testing.T) {
 	}
 }
 
+func TestReclaimableIsReadOnly(t *testing.T) {
+	top := t.TempDir()
+	repo := filepath.Join(top, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note-again.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	git(t, repo, "read-tree", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--no-checkout", "-b", "kept", "kept", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "-b", "dirty", "dirty", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "-b", "loose", "loose", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--detach", "lost", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--detach", "same", "HEAD")
+	kept := filepath.Join(repo, "kept")
+	note := filepath.Join(kept, "note.txt")
+	if err := os.WriteFile(note, []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(note, filepath.Join(kept, "note-again.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dirty", "note.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "loose", "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lost := filepath.Join(repo, "lost")
+	if err := os.WriteFile(filepath.Join(lost, "only.txt"), []byte("only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, lost, "add", "--", "only.txt")
+	git(t, lost, "commit", "-q", "-m", "Only here")
+	for _, name := range []string{"kept", "dirty", "loose", "lost", "same"} {
+		git(t, filepath.Join(repo, name), "read-tree", "HEAD")
+	}
+	sub := submodule(t, repo)
+
+	before := stamp(t, repo)
+	links := worktreeFiles(t, repo)
+	local := Local{}
+	if !local.Reclaimable(kept) {
+		t.Fatal("kept is not reclaimable")
+	}
+	if local.Reclaimable(repo) {
+		t.Fatal("the main worktree is reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(repo, "dirty")) {
+		t.Fatal("a worktree with an uncommitted change is reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(repo, "loose")) {
+		t.Fatal("a worktree with an untracked file is reclaimable")
+	}
+	if local.Reclaimable(lost) {
+		t.Fatal("a worktree whose commits are on no branch or remote is reclaimable")
+	}
+	if !local.Reclaimable(filepath.Join(repo, "same")) {
+		t.Fatal("a detached worktree whose commit is on a branch is not reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(kept, "no-such")) {
+		t.Fatal("a missing path is reclaimable")
+	}
+	if local.Reclaimable(sub) {
+		t.Fatal("a submodule is reclaimable")
+	}
+	gone := Local{Bin: filepath.Join(t.TempDir(), "missing-git")}
+	if gone.Reclaimable(kept) {
+		t.Fatal("a missing git reclaimed a worktree")
+	}
+	if after := stamp(t, repo); after != before {
+		t.Errorf("the repository changed:\n%s", after)
+	}
+	if got := worktreeFiles(t, repo); got != links {
+		t.Errorf("a worktree gitdir changed:\n%s", got)
+	}
+}
+
+func submodule(t *testing.T, repo string) string {
+	t.Helper()
+	sub := filepath.Join(repo, "vendor", "lib")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modules := filepath.Join(repo, ".git", "modules", "lib")
+	if err := os.MkdirAll(filepath.Dir(modules), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "init", "-q", "--separate-git-dir", modules, "-b", "main")
+	if err := os.WriteFile(filepath.Join(sub, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "add", "--", "lib.txt")
+	git(t, sub, "commit", "-q", "-m", "lib")
+	return sub
+}
+
+func worktreeFiles(t *testing.T, repo string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(repo, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != ".git" {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(repo, p)
+		if err != nil {
+			return err
+		}
+		b.WriteString(rel)
+		b.WriteByte(' ')
+		b.Write(data)
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 func innermost(file string, repos []string) string {
 	best := ""
 	for _, repo := range repos {

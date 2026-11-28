@@ -19,6 +19,7 @@ func Validate(ecosystems []Ecosystem) error {
 	names := map[string]bool{}
 	projects := map[InProject]string{}
 	var caches []sharedCache
+	var worktree string
 	for _, e := range ecosystems {
 		if strings.TrimSpace(e.Name) == "" {
 			errs = append(errs, errors.New("an Ecosystem has no Name"))
@@ -61,6 +62,11 @@ func Validate(ecosystems []Ecosystem) error {
 					}
 					caches = append(caches, c)
 				}
+			case LinkedWorktree:
+				if worktree != "" {
+					fail("finds linked worktrees, as " + worktree + " does")
+				}
+				worktree = at
 			default:
 				fail("has no Where")
 			}

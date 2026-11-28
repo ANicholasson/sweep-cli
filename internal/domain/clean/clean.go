@@ -109,7 +109,10 @@ const (
 //
 // The Git rule is next. A path the Git rule keeps is a Skip, and so is a
 // Candidate that holds a directory that cannot be read, because a
-// repository with tracked files could be inside it.
+// repository with tracked files could be inside it. A linked worktree the
+// Git port still says can be reclaimed is not kept. One that has gained an
+// uncommitted or untracked change, or whose commits are no longer on a
+// branch or remote, is a Skip.
 //
 // The Fingerprint rule is last. A Candidate whose Fingerprint no longer
 // matches is a Skip.
@@ -126,7 +129,7 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
 			continue
 		}
-		if safety.Keeps(git, c.Path) || !readable(files, c.Path) {
+		if !readable(files, c.Path) || (!git.Reclaimable(c.Path) && safety.Keeps(git, c.Path)) {
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Git})
 			continue
 		}

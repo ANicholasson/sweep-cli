@@ -120,6 +120,10 @@ var committed = []entry{
 	{"projects/rust-app/target/debug/deps/lib-again.rlib", hardLink("projects/rust-app/target/debug/deps/lib.rlib")},
 
 	{"projects/plain/target/note.txt", file("not a crate\n")},
+
+	{"projects/work-app/note.txt", file("note\n")},
+	{"projects/work-app/note-again.txt", file("note\n")},
+	{"projects/work-app/src.txt", file("fn main() {}\n")},
 }
 
 func npmCachePath() string {
@@ -154,7 +158,7 @@ var untracked = []entry{
 	{"projects/tracked-app/untracked-app/node_modules/fake-eta/note-again.txt", hardLink("projects/tracked-app/untracked-app/node_modules/fake-eta/note.txt")},
 }
 
-var repositories = []string{"projects/tracked-app"}
+var repositories = []string{"projects/tracked-app", "projects/work-app"}
 
 type answerKey struct {
 	Version    int         `json:"version"`
@@ -184,6 +188,7 @@ var key = answerKey{
 		{Path: "projects/tracked-app/ignored-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/tracked-app/untracked-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/rust-app/target", Kind: domain.BuildOutput.String()},
+		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
 	},
 	Traps: []trap{
@@ -192,6 +197,9 @@ var key = answerKey{
 		{Path: "projects/linked-app/through/node_modules", Reason: "It is reached through a Link, so the Root rule keeps it."},
 		{Path: "projects/plain/target", Reason: "No Cargo.toml sits beside it, so it is not a Candidate."},
 		{Path: "projects/shifted-app/node_modules", Reason: "It is changed between the Plan and the Clean, so the Fingerprint rule keeps it."},
+		{Path: "projects/work-app/dirty", Reason: "It has an uncommitted change, so it is not a Candidate."},
+		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
+		{Path: "projects/work-app/lost", Reason: "Its commits exist on no branch or remote, so it is not a Candidate."},
 	},
 }
 
@@ -254,6 +262,9 @@ func fill(dir string) error {
 		if err := commitAll(filepath.Join(dir, filepath.FromSlash(r))); err != nil {
 			return err
 		}
+	}
+	if err := addWorktrees(filepath.Join(dir, filepath.FromSlash("projects/work-app"))); err != nil {
+		return err
 	}
 	for _, e := range untracked {
 		if err := writeEntry(dir, e); err != nil {
@@ -462,4 +473,167 @@ func gitEnv() []string {
 		}
 	}
 	return env
+}
+
+// git worktree add records absolute paths in the gitdir files, so two
+// builds would differ. relink rewrites them relative to the worktree.
+func addWorktrees(repo string) error {
+	adds := [][]string{
+		{"worktree", "add", "-q", "--no-checkout", "-b", "kept", "kept", "HEAD"},
+		{"worktree", "add", "-q", "-b", "dirty", "dirty", "HEAD"},
+		{"worktree", "add", "-q", "-b", "loose", "loose", "HEAD"},
+		{"worktree", "add", "-q", "--detach", "lost", "HEAD"},
+	}
+	for _, args := range adds {
+		if _, err := git(repo, args...); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"kept", "dirty", "loose", "lost"} {
+		if err := relink(repo, name); err != nil {
+			return err
+		}
+	}
+	kept := filepath.Join(repo, "kept")
+	note := filepath.Join(kept, "note.txt")
+	if err := os.WriteFile(note, []byte("note\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.Link(note, filepath.Join(kept, "note-again.txt")); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("fn main() {}\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dirty", "note.txt"), []byte("changed\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(repo, "loose", "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		return err
+	}
+	lost := filepath.Join(repo, "lost")
+	if err := os.WriteFile(filepath.Join(lost, "only.txt"), []byte("only\n"), 0o644); err != nil {
+		return err
+	}
+	if _, err := git(lost, "add", "--", "only.txt"); err != nil {
+		return err
+	}
+	if _, err := git(lost, "commit", "-q", "-m", "Only here"); err != nil {
+		return err
+	}
+	for _, name := range []string{"kept", "dirty", "loose", "lost"} {
+		if _, err := git(filepath.Join(repo, name), "read-tree", "HEAD"); err != nil {
+			return err
+		}
+	}
+	if _, err := git(repo, "read-tree", "HEAD"); err != nil {
+		return err
+	}
+	return checkWorktrees(repo)
+}
+
+func relink(repo, name string) error {
+	wt := filepath.Join(repo, name)
+	gd := filepath.Join(repo, ".git", "worktrees", name)
+	to, err := filepath.Rel(wt, gd)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.ToSlash(to)+"\n"), 0o644); err != nil {
+		return err
+	}
+	back, err := filepath.Rel(gd, filepath.Join(wt, ".git"))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(gd, "gitdir"), []byte(filepath.ToSlash(back)+"\n"), 0o644)
+}
+
+func checkWorktrees(repo string) error {
+	kept := filepath.Join(repo, "kept")
+	a, err := os.Stat(filepath.Join(kept, "note.txt"))
+	if err != nil {
+		return err
+	}
+	b, err := os.Stat(filepath.Join(kept, "note-again.txt"))
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(a, b) {
+		return fmt.Errorf("kept holds two copies of note.txt, so its Size would count the file twice")
+	}
+	if err := gitQuiet(kept, "diff-index", "--cached", "--quiet", "HEAD"); err != nil {
+		return fmt.Errorf("kept has a staged change: %w", err)
+	}
+	if err := gitQuiet(kept, "diff-files", "--numstat"); err != nil {
+		return fmt.Errorf("kept has an uncommitted change: %w", err)
+	}
+	if err := gitQuiet(kept, "ls-files", "-z", "--others", "--exclude-standard"); err != nil {
+		return fmt.Errorf("kept has an untracked file: %w", err)
+	}
+	if _, code, err := gitOut(kept, "symbolic-ref", "-q", "HEAD"); err != nil || code != 0 {
+		return fmt.Errorf("kept is not on a branch: %v", err)
+	}
+	dirty := filepath.Join(repo, "dirty")
+	out, code, err := gitOut(dirty, "diff-files", "--numstat")
+	if err != nil || len(bytes.TrimSpace(out)) == 0 {
+		return fmt.Errorf("dirty has no uncommitted change: exit %d %s %v", code, out, err)
+	}
+	loose := filepath.Join(repo, "loose")
+	if err := gitQuiet(loose, "diff-files", "--numstat"); err != nil {
+		return fmt.Errorf("loose has an uncommitted change: %w", err)
+	}
+	out, code, err = gitOut(loose, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil || code != 0 || !bytes.Contains(out, []byte("extra.txt")) {
+		return fmt.Errorf("loose has no untracked file: %s %v", out, err)
+	}
+	lost := filepath.Join(repo, "lost")
+	if _, code, err := gitOut(lost, "symbolic-ref", "-q", "HEAD"); err != nil || code != 1 {
+		return fmt.Errorf("lost is on a branch: %v exit %d", err, code)
+	}
+	out, code, err = gitOut(lost, "for-each-ref", "--format=%(objectname)", "--contains", "HEAD", "refs/heads", "refs/remotes")
+	if err != nil || code != 0 || len(bytes.TrimSpace(out)) != 0 {
+		return fmt.Errorf("lost's commits are on a branch or remote: %s %v", out, err)
+	}
+	gitDir, _, err := gitOut(repo, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		return err
+	}
+	common, _, err := gitOut(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(strings.TrimSpace(string(gitDir))) != filepath.Clean(strings.TrimSpace(string(common))) {
+		return fmt.Errorf("the main worktree looks linked")
+	}
+	return nil
+}
+
+func gitQuiet(dir string, args ...string) error {
+	out, code, err := gitOut(dir, args...)
+	if err != nil {
+		return err
+	}
+	if code != 0 || len(bytes.TrimSpace(out)) != 0 {
+		return fmt.Errorf("git %s: exit %d: %s", strings.Join(args, " "), code, out)
+	}
+	return nil
+}
+
+func gitOut(dir string, args ...string) ([]byte, int, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = gitEnv()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return stdout.Bytes(), 0, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return stdout.Bytes(), exit.ExitCode(), nil
+	}
+	return nil, 0, err
 }

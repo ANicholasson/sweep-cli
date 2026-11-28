@@ -155,6 +155,107 @@ func gitAbove(path string) (present, unchecked bool) {
 	}
 }
 
+// diff-files --quiet treats an index without a stat cache as a change and
+// does not read the file. --numstat compares the content.
+func (l Local) Reclaimable(path string) bool {
+	top, ok := l.one(path, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if !ok || !sameFile(path, top) {
+		return false
+	}
+	gitDir, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-dir")
+	if !ok {
+		return false
+	}
+	common, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if !ok || !linkedGitDir(gitDir, common) {
+		return false
+	}
+	return l.cleanTree(path) && l.published(path)
+}
+
+func linkedGitDir(gitDir, common string) bool {
+	return !sameFile(gitDir, common)
+}
+
+func (l Local) cleanTree(path string) bool {
+	_, _, code, err := l.run(path, "diff-index", "--cached", "--quiet", "HEAD")
+	if err != nil || code != 0 {
+		return false
+	}
+	out, _, code, err := l.run(path, "diff-files", "--numstat")
+	if err != nil || code != 0 || len(bytes.TrimSpace(out)) != 0 {
+		return false
+	}
+	out, _, code, err = l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil || code != 0 || len(bytes.Trim(out, "\x00")) != 0 {
+		return false
+	}
+	return true
+}
+
+func (l Local) published(path string) bool {
+	_, _, code, err := l.run(path, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	if code == 0 {
+		return true
+	}
+	if code != 1 {
+		return false
+	}
+	out, _, code, err := l.run(path, "for-each-ref", "--format=%(objectname)", "--contains", "HEAD", "refs/heads", "refs/remotes")
+	if err != nil || code != 0 {
+		return false
+	}
+	return len(bytes.TrimSpace(out)) > 0
+}
+
+func (l Local) one(dir string, args ...string) (string, bool) {
+	out, _, code, err := l.run(dir, args...)
+	if err != nil || code != 0 {
+		return "", false
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" || strings.Contains(line, "\n") {
+		return "", false
+	}
+	return line, true
+}
+
+func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
+	bin := l.Bin
+	if bin == "" {
+		bin = "git"
+	}
+	cmd := exec.Command(bin, append([]string{"-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", "-C", dir}, args...)...)
+	cmd.Env = isolatedEnv()
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	if err == nil {
+		return out.Bytes(), errb.Bytes(), 0, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return out.Bytes(), errb.Bytes(), exit.ExitCode(), nil
+	}
+	return nil, nil, 0, err
+}
+
+func sameFile(a, b string) bool {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ia, ib)
+}
+
 // nested reports Tracked when a repository inside path, and not path
 // itself, holds a file git tracks. It reports Unknown when that question
 // fails. An empty State means no nested repository tracks a file.

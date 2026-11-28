@@ -75,7 +75,10 @@ type Settings struct {
 // Scan looks beneath each Root for the directories that the InProject Rules
 // of the Ecosystems recognise, and measures the Size of each. A directory
 // the Git rule keeps is not a Candidate. A path git could not answer about
-// is recorded in Unanswered and is not a Candidate.
+// is recorded in Unanswered and is not a Candidate. A linked worktree is a
+// Candidate when the Git port says it can be reclaimed, even though it holds
+// files git tracks. The repository's main worktree is not one. The Scan does
+// not enter a worktree it lists.
 //
 // When SharedCaches is set, each InSharedCache Rule adds its directory on
 // this operating system as a Root, after the Roots the caller gave, and
@@ -116,17 +119,20 @@ type Settings struct {
 // It cannot fail. What it could not read, and every path git could not
 // answer about, is in the Result.
 func Scan(files Files, git safety.Git, docker Docker, roots []domain.Root, ecosystems []domain.Ecosystem, now time.Time, settings Settings) Result {
+	wt, hasWT := linkedWorktree(ecosystems)
 	s := scanner{
-		files:   files,
-		git:     git,
-		rules:   index(ecosystems),
-		caches:  map[string]placed{},
-		cacheID: map[FileID]placed{},
-		walked:  map[FileID]bool{},
-		listed:  map[FileID]bool{},
-		inside:  map[FileID]bool{},
-		ignore:  settings.Ignore,
-		formOf:  map[string]string{},
+		files:       files,
+		git:         git,
+		rules:       index(ecosystems),
+		worktree:    wt,
+		hasWorktree: hasWT,
+		caches:      map[string]placed{},
+		cacheID:     map[FileID]placed{},
+		walked:      map[FileID]bool{},
+		listed:      map[FileID]bool{},
+		inside:      map[FileID]bool{},
+		ignore:      settings.Ignore,
+		formOf:      map[string]string{},
 	}
 	roots = slices.Clone(roots)
 	var added []domain.Root
@@ -268,7 +274,7 @@ func (s *scanner) shared(root, path string, c placed) {
 		return
 	}
 	s.walked[space.File] = true
-	s.candidate(root, Entry{Path: path, Is: Dir}, c.recogniser, "")
+	s.candidate(root, Entry{Path: path, Is: Dir}, c.recogniser, "", true)
 }
 
 func cacheLocation(w domain.InSharedCache) string {
@@ -304,16 +310,18 @@ func sameName(name, part string) bool {
 }
 
 type scanner struct {
-	files   Files
-	git     safety.Git
-	rules   rules
-	caches  map[string]placed
-	cacheID map[FileID]placed
-	walked  map[FileID]bool
-	listed  map[FileID]bool
-	inside  map[FileID]bool
-	ignore  []string
-	formOf  map[string]string
+	files       Files
+	git         safety.Git
+	rules       rules
+	worktree    recogniser
+	hasWorktree bool
+	caches      map[string]placed
+	cacheID     map[FileID]placed
+	walked      map[FileID]bool
+	listed      map[FileID]bool
+	inside      map[FileID]bool
+	ignore      []string
+	formOf      map[string]string
 
 	found      []found
 	unreadable []Unreadable
@@ -355,19 +363,23 @@ func (s *scanner) enter(root, path string) {
 		s.unread(path, err)
 		return
 	}
+	if s.hasWorktree && linkedGitFile(entries) && s.git.Reclaimable(path) {
+		s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", false)
+		return
+	}
 	for _, e := range entries {
 		if s.ignored(e.Path) || !safety.Beneath(root, e.Path, e.Is == Link) || e.Is != Dir {
 			continue
 		}
 		if r, ok := s.rules.recognise(e, entries); ok {
-			s.candidate(root, e, r, path)
+			s.candidate(root, e, r, path, true)
 			continue
 		}
 		s.enter(root, e.Path)
 	}
 }
 
-func (s *scanner) candidate(root string, dir Entry, r recogniser, project string) {
+func (s *scanner) candidate(root string, dir Entry, r recogniser, project string, keeps bool) {
 	space, err := s.files.Space(dir.Path)
 	if err != nil {
 		s.unread(dir.Path, err)
@@ -377,13 +389,15 @@ func (s *scanner) candidate(root string, dir Entry, r recogniser, project string
 		return
 	}
 	s.listed[space.File] = true
-	state := s.git.State(dir.Path)
-	if state == safety.Tracked {
-		return
-	}
-	if state != safety.Outside && state != safety.Untracked {
-		s.unanswered = append(s.unanswered, dir.Path)
-		return
+	if keeps {
+		state := s.git.State(dir.Path)
+		if state == safety.Tracked {
+			return
+		}
+		if state != safety.Outside && state != safety.Untracked {
+			s.unanswered = append(s.unanswered, dir.Path)
+			return
+		}
 	}
 	s.found = append(s.found, found{space.File, domain.Candidate{
 		Path:      dir.Path,
@@ -595,6 +609,33 @@ func index(ecosystems []domain.Ecosystem) rules {
 		}
 	}
 	return found
+}
+
+func linkedWorktree(ecosystems []domain.Ecosystem) (recogniser, bool) {
+	var found []recogniser
+	for _, e := range ecosystems {
+		for _, r := range e.Rules {
+			if _, ok := r.Where.(domain.LinkedWorktree); ok {
+				found = append(found, recogniser{ecosystem: e.Name, rule: r})
+			}
+		}
+	}
+	if len(found) == 0 {
+		return recogniser{}, false
+	}
+	slices.SortFunc(found, func(a, b recogniser) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.ecosystem), strings.ToLower(b.ecosystem)), cmp.Compare(a.ecosystem, b.ecosystem))
+	})
+	return found[0], true
+}
+
+func linkedGitFile(entries []Entry) bool {
+	for _, e := range entries {
+		if e.Name == ".git" && e.Is == File {
+			return true
+		}
+	}
+	return false
 }
 
 func (rs rules) recognise(dir Entry, beside []Entry) (recogniser, bool) {

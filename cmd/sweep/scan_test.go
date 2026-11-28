@@ -173,6 +173,17 @@ func TestScanOfTheFixture(t *testing.T) {
 		nothingInsideACandidate(t, scan(t, dir, root))
 	})
 
+	t.Run("the Scan lists the Answer key and nothing else", func(t *testing.T) {
+		out := scan(t, dir, root)
+		if len(out.Candidates) != len(key.Candidates) {
+			var got []string
+			for _, c := range out.Candidates {
+				got = append(got, c.Path)
+			}
+			t.Errorf("listed %d Candidates %v, and the Answer key lists %d", len(out.Candidates), got, len(key.Candidates))
+		}
+	})
+
 	t.Run("no Trap is listed", func(t *testing.T) {
 		out := scan(t, dir, root)
 		if len(key.Traps) == 0 {
@@ -274,18 +285,31 @@ func TestScanOfTheFixture(t *testing.T) {
 		}
 		for _, c := range out.Candidates {
 			if c.Project == "" {
-				if c.Kind != domain.Cache.String() || !sameDir(t, c.Path, cache) {
-					t.Errorf("%s: Project is empty, want only the Shared cache", c.Path)
-				}
 				used := newestInside(t, c.Path)
 				if !c.LastUsed.Equal(used) {
 					t.Errorf("%s: Last used = %s, and the newest file inside it is %s", c.Path, c.LastUsed, used)
 				}
-				if !c.Stale {
-					t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
-				}
-				if !strings.Contains(table.stdout, "\nShared caches\n") {
-					t.Errorf("the table does not group %s under Shared caches\n%s", c.Path, table.stdout)
+				switch c.Kind {
+				case domain.Cache.String():
+					if !sameDir(t, c.Path, cache) {
+						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
+					}
+					if !c.Stale {
+						t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
+					}
+					if !strings.Contains(table.stdout, "\nShared caches\n") {
+						t.Errorf("the table does not group %s under Shared caches\n%s", c.Path, table.stdout)
+					}
+				case domain.Worktree.String():
+					stale := used.Before(time.Now().Add(-30 * 24 * time.Hour))
+					if c.Stale != stale {
+						t.Errorf("%s: Stale = %v, want %v from the newest file inside it", c.Path, c.Stale, stale)
+					}
+					if !strings.Contains(table.stdout, "\n(no Project)\n") {
+						t.Errorf("the table does not group %s under (no Project)\n%s", c.Path, table.stdout)
+					}
+				default:
+					t.Errorf("%s: Project is empty, want a Shared cache or a Worktree", c.Path)
 				}
 				continue
 			}
@@ -1080,6 +1104,15 @@ func withCache(t *testing.T, roots []string, cache string) []string {
 	}
 	out := append([]string{}, roots...)
 	return append(out, cache)
+}
+
+func staleKind(t *testing.T, kind, path string, days int) bool {
+	t.Helper()
+	used := newestOutside(t, filepath.Dir(path), path)
+	if kind == domain.Worktree.String() {
+		used = newestInside(t, path)
+	}
+	return used.Before(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
 }
 
 func newestInside(t *testing.T, path string) time.Time {
