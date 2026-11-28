@@ -8,6 +8,8 @@ When git is missing, or a repository's `.git` entry cannot be read, the Scan kee
 - `missing-table` prints `No Candidates.` and the git section, and exits 1.
 - `unreadable-json` leaves a path beneath a `.git` git cannot read out of `candidates`, names it in `unanswered`, and still lists a sibling.
 - `unreadable-table` prints the git section with that path, and the sibling row.
+- `symlink-above` keeps `node_modules` out of the Candidates when the path reaches it through a symlink and the unreadable `.git` is above the real directory.
+- `symlink-beside` lists `node_modules` when the unreadable `.git` sits above the symlink and not above the real directory.
 
 ## How to get to it (user POV)
 
@@ -38,6 +40,24 @@ printf 'garbage\n' > "$S/broken/.git/HEAD"
 
 `git -C "$S/broken" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/unreadable-json -C "$S" -- scan --json "$S"`. Exit status `1`. `candidates` has `$S/open/node_modules` and the npm cache, and not `$S/broken/node_modules`. `unanswered` has one entry, `$S/broken/node_modules`, with the error `git could not answer`.
 - **Unreadable git, table.** Run `"$H" run "$RUN" scan-git/unreadable-table -C "$S" -- scan "$S"`. Exit status `1`. stdout has the row for `$S/open/node_modules`, the heading `Git could not answer, so a path it might track is not a Candidate`, and `  $S/broken/node_modules`.
+- **Symlink ancestor.** Build two scratch trees. The symlink is not the last component of the Root, so the Root keeps that spelling.
+
+```bash
+L="$RUN/scratch/symlink-git"
+mkdir -p "$L/real/proj/app/node_modules" "$L/else/app/node_modules" "$L/decoy"
+printf '{}\n' > "$L/real/proj/app/package.json"
+printf 'x\n' > "$L/real/proj/app/node_modules/a.js"
+printf '{}\n' > "$L/else/app/package.json"
+printf 'x\n' > "$L/else/app/node_modules/b.js"
+git -C "$L/real" init -q -b main
+printf 'garbage\n' > "$L/real/.git/HEAD"
+git -C "$L/decoy" init -q -b main
+printf 'garbage\n' > "$L/decoy/.git/HEAD"
+ln -s "$L/real/proj" "$L/via"
+ln -s "$L/else" "$L/decoy/jump"
+```
+
+`git -C "$L/real" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/symlink-above -C "$L" -- scan --json "$L/via/app"`. Exit status `1`. `candidates` has the npm cache and not `$L/via/app/node_modules`. `unanswered` has that path, with the error `git could not answer`. Run `"$H" run "$RUN" scan-git/symlink-beside -C "$L" -- scan --json "$L/decoy/jump/app"`. Exit status `0`. `candidates` has `$L/decoy/jump/app/node_modules` and the npm cache. `unanswered` is `[]`.
 - **Fixture unchanged.** Every step's `fixture-changes.txt` is empty.
 
 ## Gotchas

@@ -25,8 +25,9 @@ var _ safety.Git = Local{}
 
 // State runs git ls-files in path. An empty listing inside a work tree is
 // Untracked, a listing is Tracked, and "not a git repository" is Outside
-// when no directory from path upward holds a .git entry. A .git entry git
-// cannot read, a missing program, and any other failure are Unknown.
+// when no directory from path upward holds a .git entry. A symlink on the
+// way is followed first, because that is the path git searches. A .git
+// entry git cannot read, a missing program, and any other failure are Unknown.
 //
 // A repository nested inside path is a separate work tree. ls-files in path
 // does not list its tracked files, so State asks each nested repository
@@ -76,7 +77,10 @@ func (l Local) ask(path string) safety.State {
 }
 
 func gitAbove(path string) (present, unchecked bool) {
-	dir := path
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, true
+	}
 	for {
 		holds, unreadable := gitEntry(dir)
 		if unreadable {

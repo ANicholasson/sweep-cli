@@ -860,6 +860,91 @@ func TestAPathBeneathAnUnreadableGitIsNotACandidate(t *testing.T) {
 	}
 }
 
+func TestASymlinkAncestorDoesNotHideAnUnreadableGit(t *testing.T) {
+	b := build(t)
+	top := t.TempDir()
+	real := filepath.Join(top, "real")
+	modules := filepath.Join(real, "proj", "app", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "proj", "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command(t, "git", "-C", real, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(real, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(real, "proj"), filepath.Join(top, "via")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(top, "via", "app")
+	got := b.run(t, top, "scan", "--json", root)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	want := filepath.Join(root, "node_modules")
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, want) {
+			t.Errorf("listed %s, which is under a .git git cannot read", c.Path)
+		}
+	}
+	if len(out.Unanswered) != 1 || !sameDir(t, out.Unanswered[0].Path, want) || out.Unanswered[0].Error != "git could not answer" {
+		t.Errorf("unanswered = %+v, want %s", out.Unanswered, want)
+	}
+}
+
+func TestASymlinkDoesNotKeepAPathOutsideTheRealGit(t *testing.T) {
+	b := build(t)
+	top := t.TempDir()
+	decoy := filepath.Join(top, "decoy")
+	modules := filepath.Join(top, "else", "app", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(decoy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, "else", "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "b.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	command(t, "git", "-C", decoy, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(decoy, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(top, "else"), filepath.Join(decoy, "jump")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(decoy, "jump", "app")
+	got := b.run(t, top, "scan", "--json", root)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 0", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	want := filepath.Join(root, "node_modules")
+	if len(out.Candidates) != 1 || !sameDir(t, out.Candidates[0].Path, want) {
+		t.Errorf("candidates = %+v, want %s", out.Candidates, want)
+	}
+	if len(out.Unanswered) != 0 {
+		t.Errorf("unanswered = %+v, want none", out.Unanswered)
+	}
+}
+
 type row struct {
 	cells              []string
 	size, within       float64
