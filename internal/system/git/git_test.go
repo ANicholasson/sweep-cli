@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -337,6 +338,79 @@ func worktreeFiles(t *testing.T, repo string) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+
+func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	git(t, kept, "update-index", "--skip-worktree", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a skip-worktree edit is reclaimable")
+	}
+	if after := stamp(t, repo); after != before {
+		t.Errorf("the repository changed:\n%s", after)
+	}
+}
+
+func TestAnAssumeUnchangedEditIsNotReclaimable(t *testing.T) {
+	_, kept := oneWorktree(t)
+	git(t, kept, "update-index", "--assume-unchanged", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an assume-unchanged edit is reclaimable")
+	}
+}
+
+func TestANestedRepositoryKeepsTheWorktree(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	vendor := filepath.Join(kept, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, vendor, "init", "-q", "-b", "main")
+	git(t, vendor, "add", "--", "lib.txt")
+	git(t, vendor, "commit", "-q", "-m", "lib")
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", kept, "-c", "core.fsmonitor=", "ls-files", "-z", "--others", "--exclude-standard").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("vendor")) {
+		t.Fatalf("vendor is untracked, so this does not show the nested repository: %q", out)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree that holds a nested repository is reclaimable")
+	}
+}
+
+func oneWorktree(t *testing.T) (repo, kept string) {
+	t.Helper()
+	repo = t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	git(t, repo, "worktree", "add", "-q", "-b", "kept", "kept", "HEAD")
+	return repo, filepath.Join(repo, "kept")
 }
 
 func innermost(file string, repos []string) string {

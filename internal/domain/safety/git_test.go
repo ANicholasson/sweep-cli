@@ -8,6 +8,8 @@ func (s script) State(path string) State { return s[path] }
 
 func (s script) Reclaimable(string) bool { return false }
 
+func (s script) Linked(string) bool { return false }
+
 func TestKeepsFollowsTheGitRule(t *testing.T) {
 	git := script{
 		"outside": Outside,

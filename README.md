@@ -215,7 +215,7 @@ the last of those refusals applies only to a Clean that moves.
 
 sweep deletes files, so these rules are non-negotiable:
 
-1. Never delete git-tracked files, or a worktree with uncommitted or untracked changes. A linked worktree that is clean, and whose commits exist on a branch or remote, is moved to the trash like any other Candidate. sweep runs no git command that changes a repository. A worktree that gains an uncommitted change after the Plan is a Skip under this rule.
+1. Never delete git-tracked files, or a worktree with uncommitted or untracked changes. A linked worktree that is clean, and whose commits exist on a branch or remote, is moved to the trash like any other Candidate. sweep runs no git command that changes a repository. A worktree that gains an uncommitted change after the Plan is a Skip under this rule. So is one that holds another repository's tracked files, one whose index hides a local edit, and one that git no longer tracks.
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
 3. If anything changed between the plan and the delete, skip that path.

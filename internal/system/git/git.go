@@ -158,6 +158,21 @@ func gitAbove(path string) (present, unchecked bool) {
 // diff-files --quiet treats an index without a stat cache as a change and
 // does not read the file. --numstat compares the content.
 func (l Local) Reclaimable(path string) bool {
+	if !l.linked(path) {
+		return false
+	}
+	nested, err := l.nested(path)
+	if err != nil || nested == safety.Tracked || nested == safety.Unknown {
+		return false
+	}
+	return l.cleanTree(path) && l.published(path)
+}
+
+// Linked reports a linked worktree root. The main worktree shares its git
+// directory with the common one.
+func (l Local) Linked(path string) bool { return l.linked(path) }
+
+func (l Local) linked(path string) bool {
 	top, ok := l.one(path, "rev-parse", "--path-format=absolute", "--show-toplevel")
 	if !ok || !sameFile(path, top) {
 		return false
@@ -167,10 +182,7 @@ func (l Local) Reclaimable(path string) bool {
 		return false
 	}
 	common, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if !ok || !linkedGitDir(gitDir, common) {
-		return false
-	}
-	return l.cleanTree(path) && l.published(path)
+	return ok && linkedGitDir(gitDir, common)
 }
 
 func linkedGitDir(gitDir, common string) bool {
@@ -189,6 +201,26 @@ func (l Local) cleanTree(path string) bool {
 	out, _, code, err = l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil || code != 0 || len(bytes.Trim(out, "\x00")) != 0 {
 		return false
+	}
+	return l.plainIndex(path)
+}
+
+// plainIndex is false when an index flag hides the work tree from
+// diff-files. ls-files -v marks a skip-worktree entry with S and an
+// assume-unchanged entry with a lowercase letter. A plain cached entry
+// is H. The read does not change the index.
+func (l Local) plainIndex(path string) bool {
+	out, _, code, err := l.run(path, "ls-files", "-v", "-z")
+	if err != nil || code != 0 {
+		return false
+	}
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		if len(rec) < 2 || rec[0] != 'H' || rec[1] != ' ' {
+			return false
+		}
 	}
 	return true
 }

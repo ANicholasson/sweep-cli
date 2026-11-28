@@ -520,6 +520,85 @@ func TestCleanSkipsAWorktreeThatGainsAnUncommittedChange(t *testing.T) {
 	}
 }
 
+func TestCleanSkipsAWorktreeAfterCachedRemoval(t *testing.T) {
+	if !movesToTrash() {
+		t.Skip("this operating system has no trash yet, so a Clean removes nothing")
+	}
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.data = filepath.Join(dir, "trash-home")
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	root := filepath.Join(dir, filepath.FromSlash(key.Root))
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", kept, "--kind", "Worktree", root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	gitCmd(t, kept, "rm", "-r", "--cached", ".")
+	body, err := os.ReadFile(filepath.Join(kept, "src.txt"))
+	if err != nil || string(body) == "" {
+		t.Fatalf("cached removal removed the file: %q, %v", body, err)
+	}
+
+	got := b.run(t, dir, "clean", "--plan", planPath)
+	if got.status != 1 {
+		t.Fatalf("exit %d, want 1, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if !strings.Contains(got.stdout, "Git rule") || !strings.Contains(got.stdout, kept) {
+		t.Errorf("stdout is\n%s\nwant a Skip of %s under the Git rule", got.stdout, kept)
+	}
+	if strings.Contains(got.stdout, "Fingerprint rule") {
+		t.Errorf("stdout is\n%s\nwant the Git rule", got.stdout)
+	}
+	if _, err := os.Lstat(kept); err != nil {
+		t.Errorf("the worktree was removed: %v", err)
+	}
+}
+
+func TestCleanSkipsAWorktreeWhoseIndexHidesAnEdit(t *testing.T) {
+	if !movesToTrash() {
+		t.Skip("this operating system has no trash yet, so a Clean removes nothing")
+	}
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.data = filepath.Join(dir, "trash-home")
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	root := filepath.Join(dir, filepath.FromSlash(key.Root))
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", kept, "--kind", "Worktree", root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	gitCmd(t, kept, "update-index", "--skip-worktree", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(dir, "projects", "work-app", ".git", "worktrees", "kept", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := b.run(t, dir, "clean", "--plan", planPath)
+	if got.status != 1 {
+		t.Fatalf("exit %d, want 1, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if !strings.Contains(got.stdout, "Git rule") || strings.Contains(got.stdout, "Fingerprint rule") {
+		t.Errorf("stdout is\n%s\nwant a Skip under the Git rule", got.stdout)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("the index changed")
+	}
+	body, err := os.ReadFile(filepath.Join(kept, "src.txt"))
+	if err != nil || string(body) != "edited\n" {
+		t.Errorf("the edit is %q, %v", body, err)
+	}
+}
+
 func TestRestoringATrashedWorktreeLeavesGitWorking(t *testing.T) {
 	if !movesToTrash() {
 		t.Skip("this operating system has no trash yet, so a Clean removes nothing")

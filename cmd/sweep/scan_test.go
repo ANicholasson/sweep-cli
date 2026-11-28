@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -425,6 +426,73 @@ func TestScanOfTheFixture(t *testing.T) {
 		}
 	})
 
+}
+
+func TestASkipWorktreeEditIsNotACandidate(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	index := filepath.Join(dir, "projects", "work-app", ".git", "worktrees", "kept", "index")
+	gitCmd(t, kept, "update-index", "--skip-worktree", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects"))
+	if got.status != 0 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	if strings.Contains(got.stdout, "work-app/kept") {
+		t.Fatalf("a skip-worktree edit is a Candidate:\n%s", got.stdout)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the index changed")
+	}
+}
+
+func TestANestedRepositoryKeepsAWorktreeFromTheScan(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	vendor := filepath.Join(kept, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, vendor, "init", "-q", "-b", "main")
+	gitCmd(t, vendor, "add", "--", "lib.txt")
+	gitCmd(t, vendor, "commit", "-q", "-m", "lib")
+	exclude := filepath.Join(dir, "projects", "work-app", ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", kept, "-c", "core.fsmonitor=", "ls-files", "-z", "--others", "--exclude-standard")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("vendor")) {
+		t.Fatalf("vendor is untracked, so this does not show the nested repository: %q", out)
+	}
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects"))
+	if got.status != 0 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	if strings.Contains(got.stdout, "work-app/kept") {
+		t.Fatalf("a worktree that holds a nested repository is a Candidate:\n%s", got.stdout)
+	}
 }
 
 func TestASecondSpellingOfACandidateDoesNotChangeLastUsed(t *testing.T) {
