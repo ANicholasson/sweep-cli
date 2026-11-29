@@ -63,6 +63,36 @@ func TestBothFormatsNameWhatWasNotRead(t *testing.T) {
 	}
 }
 
+func TestBothFormatsNamePathsGitCouldNotAnswer(t *testing.T) {
+	result := scan.Result{Roots: []domain.Root{"/p"}, Unanswered: []string{"/p/app/node_modules"}}
+
+	var table strings.Builder
+	if err := report.Scan(&table, result, report.Table); err != nil {
+		t.Fatal(err)
+	}
+	text := table.String()
+	if !strings.Contains(text, "Git could not answer, so a path it might track is not a Candidate\n  /p/app/node_modules\n") {
+		t.Errorf("the table is\n%s\nwant the path git could not answer about", text)
+	}
+	if !strings.Contains(text, "No Candidates.") {
+		t.Errorf("the table is\n%s\nwant No Candidates.", text)
+	}
+
+	var out strings.Builder
+	if err := report.Scan(&out, result, report.JSON); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Unanswered []struct{ Path, Error string }
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Unanswered) != 1 || got.Unanswered[0].Path != "/p/app/node_modules" || got.Unanswered[0].Error != "git could not answer" {
+		t.Errorf("unanswered = %+v, want /p/app/node_modules", got.Unanswered)
+	}
+}
+
 func TestTheTableGroupsCandidatesByProject(t *testing.T) {
 	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	rule := domain.Rule{Kind: domain.Dependencies, Reason: "It comes back."}

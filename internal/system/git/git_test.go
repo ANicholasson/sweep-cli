@@ -31,6 +31,16 @@ func TestLocalPassesTheGitContract(t *testing.T) {
 			repos = append(repos, work.Repo)
 		}
 		repos = append(repos, work.Nested...)
+		if work.Unreadable {
+			for _, relRepo := range repos {
+				repo := filepath.Join(top, filepath.FromSlash(relRepo))
+				git(t, repo, "init", "-q", "-b", "main")
+				if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return Local{}, top
+		}
 		for _, relRepo := range repos {
 			repo := filepath.Join(top, filepath.FromSlash(relRepo))
 			git(t, repo, "init", "-q", "-b", "main")
@@ -104,6 +114,60 @@ func TestANestedRepositoryKeepsTheDirectory(t *testing.T) {
 	}
 	if after := stamp(t, pkg); after != before {
 		t.Errorf("the nested repository changed:\n%s", after)
+	}
+}
+
+func TestASymlinkAncestorUsesTheGitAboveTheRealPath(t *testing.T) {
+	top := t.TempDir()
+	real := filepath.Join(top, "real")
+	modules := filepath.Join(real, "proj", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, real, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(real, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	via := filepath.Join(top, "via")
+	if err := os.Symlink(filepath.Join(real, "proj"), via); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	got := (Local{}).State(filepath.Join(via, "node_modules"))
+
+	if got != safety.Unknown {
+		t.Errorf("State = %v, want Unknown", got)
+	}
+}
+
+func TestASymlinkDoesNotSeeGitAboveTheLink(t *testing.T) {
+	top := t.TempDir()
+	app := filepath.Join(top, "else", "app", "node_modules")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decoy := filepath.Join(top, "decoy")
+	if err := os.MkdirAll(decoy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, decoy, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(decoy, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(top, "else"), filepath.Join(decoy, "jump")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	got := (Local{}).State(filepath.Join(decoy, "jump", "app", "node_modules"))
+
+	if got != safety.Outside {
+		t.Errorf("State = %v, want Outside", got)
 	}
 }
 

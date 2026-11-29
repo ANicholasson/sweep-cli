@@ -47,14 +47,20 @@ var (
 //	Not read, so the list may be short and a Size may be low
 //	  /work/projects/locked: open /work/projects/locked: permission denied
 //
+//	Git could not answer, so a path it might track is not a Candidate
+//	  /work/projects/app/node_modules
+//
 // With no Candidate the table is the line "No Candidates." A Candidate with
 // no Project is grouped under "(no Project)". A Shared cache is grouped
 // under "Shared caches", apart from the Candidates beneath the Roots the
 // user gave. A Root sweep added is marked "added by sweep". Docker data is never a row of
 // that table. When it could not be read the line names why, such as
-// "Docker data  docker is not running", and it has no size. The last section
+// "Docker data  docker is not running", and it has no size. The not-read section
 // is there only when something was not read. With no configuration file the
-// first section says none.
+// first section says none. The git section is there only when git is missing
+// or could not answer. Those paths are not Candidates. The JSON lists them
+// in unanswered, each with the error "git could not answer", and that list
+// is empty when git could answer.
 func Scan(w io.Writer, result scan.Result, format Format) error {
 	var out bytes.Buffer
 	if format == JSON {
@@ -103,6 +109,7 @@ func table(out *bytes.Buffer, result scan.Result) {
 	}
 	writeDocker(out, result.DockerData)
 	writeUnreadable(out, result.Unreadable)
+	writeUnanswered(out, result.Unanswered)
 }
 
 func writeRoots(out *bytes.Buffer, roots, added []domain.Root) {
@@ -131,6 +138,16 @@ func writeUnreadable(out *bytes.Buffer, unread []scan.Unreadable) {
 	}
 }
 
+func writeUnanswered(out *bytes.Buffer, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	out.WriteString("\nGit could not answer, so a path it might track is not a Candidate\n")
+	for _, p := range paths {
+		fmt.Fprintf(out, "  %s\n", p)
+	}
+}
+
 // writeDocker prints Docker data on one line, apart from the Candidate
 // table. A size that was read is marked reported only. Otherwise the line
 // is the reason it was not read, and the Scan is still complete.
@@ -151,7 +168,8 @@ func writeDocker(out *bytes.Buffer, data domain.DockerData) {
 // is the file that was read, or "" when there was none. project is the
 // Project's path, or "" when the Candidate has none. last_used is UTC.
 // stale is true when the Scan marked the Candidate Stale. added lists the
-// Roots sweep added, and those paths are also in roots. dockerData is
+// Roots sweep added, and those paths are also in roots. unanswered lists
+// every path kept because git is missing or could not answer. dockerData is
 // Docker data, never an entry of candidates.
 type scanV1 struct {
 	Version       int            `json:"version"`
@@ -160,6 +178,7 @@ type scanV1 struct {
 	Added         []string       `json:"added"`
 	Candidates    []candidateV1  `json:"candidates"`
 	Unreadable    []unreadableV1 `json:"unreadable"`
+	Unanswered    []unansweredV1 `json:"unanswered"`
 	DockerData    dockerV1       `json:"dockerData"`
 }
 
@@ -186,8 +205,13 @@ type unreadableV1 struct {
 	Error string `json:"error"`
 }
 
+type unansweredV1 struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
 func toV1(result scan.Result) scanV1 {
-	out := scanV1{Version: 1, Configuration: result.Configuration, Roots: []string{}, Added: []string{}, Candidates: []candidateV1{}, Unreadable: []unreadableV1{}}
+	out := scanV1{Version: 1, Configuration: result.Configuration, Roots: []string{}, Added: []string{}, Candidates: []candidateV1{}, Unreadable: []unreadableV1{}, Unanswered: []unansweredV1{}}
 	for _, root := range result.Roots {
 		out.Roots = append(out.Roots, string(root))
 	}
@@ -208,6 +232,9 @@ func toV1(result scan.Result) scanV1 {
 	}
 	for _, u := range result.Unreadable {
 		out.Unreadable = append(out.Unreadable, unreadableV1{Path: u.Path, Error: u.Err.Error()})
+	}
+	for _, p := range result.Unanswered {
+		out.Unanswered = append(out.Unanswered, unansweredV1{Path: p, Error: "git could not answer"})
 	}
 	out.DockerData.Mark = result.DockerData.Mark()
 	if size, ok := result.DockerData.Size(); ok {

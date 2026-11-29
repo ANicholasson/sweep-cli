@@ -274,8 +274,8 @@ func TestTheGitRuleKeepsAPathOutOfTheCandidates(t *testing.T) {
 		paths = append(paths, c.Path)
 	}
 	want := []string{sweeptest.Top + "/app/other/node_modules", sweeptest.Top + "/loose/node_modules"}
-	if !slices.Equal(paths, want) || len(got.Unreadable) != 0 {
-		t.Errorf("Candidates = %v, Unreadable = %v, want %v and nothing unreadable", paths, got.Unreadable, want)
+	if !slices.Equal(paths, want) || len(got.Unreadable) != 0 || len(got.Unanswered) != 0 {
+		t.Errorf("Candidates = %v, Unreadable = %v, Unanswered = %v, want %v and nothing unreadable or unanswered", paths, got.Unreadable, got.Unanswered, want)
 	}
 }
 
@@ -290,8 +290,9 @@ func TestAPathGitCannotAnswerIsNotACandidate(t *testing.T) {
 
 	got := scan.Scan(files, git, sweeptest.Docker{}, []domain.Root{sweeptest.Top}, []domain.Ecosystem{web}, scanNow, defaultSettings)
 
-	if len(got.Candidates) != 0 || len(got.Unreadable) != 0 {
-		t.Errorf("Candidates = %+v, Unreadable = %v, want no Candidate and nothing unreadable", got.Candidates, got.Unreadable)
+	want := []string{sweeptest.Top + "/app/node_modules", sweeptest.Top + "/loose/node_modules"}
+	if len(got.Candidates) != 0 || len(got.Unreadable) != 0 || !slices.Equal(got.Unanswered, want) {
+		t.Errorf("Candidates = %+v, Unreadable = %v, Unanswered = %v, want no Candidate, nothing unreadable, and %v", got.Candidates, got.Unreadable, got.Unanswered, want)
 	}
 }
 

@@ -51,7 +51,7 @@ Each step runs the real binary once:
 "$H" run "$RUN" <feature-id>/<step> [-C <dir>] -- <sweep arguments>
 ```
 
-`-C` sets the working directory: relative to `$RUN/fixture`, or absolute. Without it the step runs in `$RUN/fixture`, so Roots can be written relative to it (`projects`, `projects/web-app`). The helper prints the exit status, stdout, stderr, and whether the Fixture changed.
+`-C` sets the working directory: relative to `$RUN/fixture`, or absolute. Without it the step runs in `$RUN/fixture`, so Roots can be written relative to it (`projects`, `projects/web-app`). The helper prints the exit status, stdout, stderr, and whether the Fixture changed. `SWEEP_VERIFY_PATH`, when set, is the `PATH` of that one sweep process. The helper's own commands keep the caller's `PATH`. `command.txt` records the replacement.
 
 Expected values come from sources independent of sweep, never from sweep's own output:
 
