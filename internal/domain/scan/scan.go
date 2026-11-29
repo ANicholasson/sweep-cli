@@ -636,13 +636,21 @@ func linkedWorktree(ecosystems []domain.Ecosystem) (recogniser, bool) {
 }
 
 // asWorktree records path when it is a linked worktree the Git port can
-// reclaim. The Root itself is never a Candidate. It reports whether path
-// was recorded, so the walk does not enter it.
+// reclaim. The Root itself is never a Candidate. A linked worktree git
+// cannot answer about is recorded in Unanswered and is not a Candidate.
+// It reports whether the walk should stop, so the Scan does not enter it.
 func (s *scanner) asWorktree(root, path string, entries []Entry) bool {
-	if path == root || !s.hasWorktree || !linkedGitFile(entries) || !s.git.Reclaimable(path) {
+	if path == root || !s.hasWorktree || !linkedGitFile(entries) {
 		return false
 	}
-	s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", false)
+	if s.git.Reclaimable(path) {
+		s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", false)
+		return true
+	}
+	if s.git.State(path) != safety.Unknown {
+		return false
+	}
+	s.candidate(root, Entry{Path: path, Is: Dir}, s.worktree, "", true)
 	return true
 }
 
