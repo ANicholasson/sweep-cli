@@ -111,8 +111,8 @@ const (
 // Candidate that holds a directory that cannot be read, because a
 // repository with tracked files could be inside it. A linked worktree is
 // a Skip unless the Git port still says it can be reclaimed. That includes
-// one whose files git no longer tracks. It is not treated as an ordinary
-// untracked directory.
+// one whose files git no longer tracks, and one locked after the Plan.
+// It is not treated as an ordinary untracked directory.
 //
 // The Fingerprint rule is last. A Candidate whose Fingerprint no longer
 // matches is a Skip.

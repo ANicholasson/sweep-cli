@@ -161,6 +161,9 @@ func (l Local) Reclaimable(path string) bool {
 	if !l.linked(path) {
 		return false
 	}
+	if l.locked(path) {
+		return false
+	}
 	nested, err := l.nested(path)
 	if err != nil || nested == safety.Tracked || nested == safety.Unknown {
 		return false
@@ -171,6 +174,15 @@ func (l Local) Reclaimable(path string) bool {
 // Linked reports a linked worktree root. The main worktree shares its git
 // directory with the common one.
 func (l Local) Linked(path string) bool { return l.linked(path) }
+
+func (l Local) locked(path string) bool {
+	file, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-path", "locked")
+	if !ok {
+		return true
+	}
+	_, err := os.Lstat(file)
+	return !errors.Is(err, os.ErrNotExist)
+}
 
 func (l Local) linked(path string) bool {
 	top, ok := l.one(path, "rev-parse", "--path-format=absolute", "--show-toplevel")
