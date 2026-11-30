@@ -102,7 +102,7 @@ One of the three rules a Clean can never break and no setting can switch off: th
 _Avoid_: check, guard, policy
 
 **Git rule**:
-sweep never touches a file git tracks, or a Worktree with uncommitted or untracked changes. A linked Worktree is a Candidate when nothing in it is uncommitted or untracked and its commits exist on a branch or remote, even though it holds files git tracks. It is not a Candidate when it holds another repository's tracked files, or when an index flag hides a local edit. Any other path that holds a file git tracks is never a Candidate. A path is never a Candidate when git is missing or cannot answer. A linked Worktree that is no longer reclaimable after the Plan is a Skip, including when git no longer tracks its files.
+sweep never touches a file git tracks, or a Worktree with uncommitted or untracked changes. A linked Worktree is a Candidate when nothing in it is uncommitted or untracked and its commits exist on a branch or remote, even though it holds files git tracks. It is not a Candidate when it holds another repository's tracked files, when an index flag hides a local edit, or when git cannot list a directory inside it. Any other path that holds a file git tracks is never a Candidate. A path is never a Candidate when git is missing or cannot answer. A linked Worktree that is no longer reclaimable after the Plan is a Skip, including when git no longer tracks its files.
 
 **Root rule**:
 sweep never follows a Link out of a Root and never touches a path outside the Roots.

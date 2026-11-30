@@ -605,6 +605,32 @@ func keepCopies(t *testing.T) {
 	})
 }
 
+func TestAnUnreadableDirectoryIsNotReclaimable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	repo, kept := oneWorktree(t)
+	locked := filepath.Join(kept, "locked", "inner")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "s.txt"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked = filepath.Dir(locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	before := stamp(t, repo)
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with an untracked file in a directory git cannot read is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
 func TestAnIndexCopyIsDropped(t *testing.T) {
 	_, kept := oneWorktree(t)
 	var copies []string

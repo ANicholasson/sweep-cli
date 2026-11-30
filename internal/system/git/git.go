@@ -197,8 +197,13 @@ func (l Local) cleanTree(path string) bool {
 	if !l.worktreeClean(path) {
 		return false
 	}
-	out, _, code, err := l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
+	out, errb, code, err := l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil || code != 0 || len(bytes.Trim(out, "\x00")) != 0 {
+		return false
+	}
+	// git warns and still exits 0 when it cannot open a directory, so an
+	// untracked file inside that directory is missing from the listing.
+	if bytes.Contains(errb, []byte("could not open directory")) {
 		return false
 	}
 	return l.plainIndex(path)

@@ -495,6 +495,59 @@ func TestANestedRepositoryKeepsAWorktreeFromTheScan(t *testing.T) {
 	}
 }
 
+func TestAnUnreadableDirectoryKeepsAWorktreeFromTheScan(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	locked := filepath.Join(kept, "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "inner", "s.txt"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	index := filepath.Join(dir, "projects", "work-app", ".git", "worktrees", "kept", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects", "work-app"))
+
+	if got.status != 1 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, kept) {
+			t.Fatalf("a worktree git could not fully read is a Candidate:\n%s", got.stdout)
+		}
+	}
+	found := false
+	for _, u := range out.Unreadable {
+		if sameDir(t, u.Path, locked) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unreadable = %+v, want %s", out.Unreadable, locked)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the index changed")
+	}
+}
+
 func TestARootThatIsAWorktreeIsNotACandidate(t *testing.T) {
 	b := build(t)
 	dir, _ := b.buildFixture(t)
