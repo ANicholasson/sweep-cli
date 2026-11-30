@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
@@ -349,6 +350,80 @@ func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
 	before := stamp(t, repo)
 	if (Local{}).Reclaimable(kept) {
 		t.Fatal("a skip-worktree edit is reclaimable")
+	}
+	if after := stamp(t, repo); after != before {
+		t.Errorf("the repository changed:\n%s", after)
+	}
+}
+
+func TestACleanFilterDoesNotRun(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes")
+	git(t, kept, "commit", "-q", "-m", "attrs")
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	git(t, repo, "config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
+	git(t, kept, "read-tree", "HEAD")
+	past := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(kept, "src.txt"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree whose bytes match is not reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran")
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited worktree is reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran for an edit")
+	}
+	if after := stamp(t, repo); after != before {
+		t.Errorf("the repository changed:\n%s", after)
+	}
+}
+
+func TestAModeChangeIsNotReclaimable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this operating system does not track the executable bit")
+	}
+	_, kept := oneWorktree(t)
+	if err := os.Chmod(filepath.Join(kept, "src.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a mode change is reclaimable")
+	}
+}
+
+func TestASymlinkChangeIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.Symlink("src.txt", filepath.Join(kept, "link")); err != nil {
+		t.Skip("this account cannot make a symlink")
+	}
+	git(t, kept, "add", "--", "link")
+	git(t, kept, "commit", "-q", "-m", "link")
+	git(t, kept, "read-tree", "HEAD")
+	before := stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with a symlink is not reclaimable")
+	}
+	if err := os.Remove(filepath.Join(kept, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("note.txt", filepath.Join(kept, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a retargeted symlink is reclaimable")
 	}
 	if after := stamp(t, repo); after != before {
 		t.Errorf("the repository changed:\n%s", after)
