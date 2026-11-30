@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -89,8 +90,8 @@ func TestLsFilesLeavesTheRepositoryUntouched(t *testing.T) {
 		t.Fatalf("State = %v, want Tracked", got)
 	}
 
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
@@ -114,8 +115,8 @@ func TestANestedRepositoryKeepsTheDirectory(t *testing.T) {
 	if got != safety.Tracked {
 		t.Errorf("State = %v, want Tracked", got)
 	}
-	if after := stamp(t, pkg); after != before {
-		t.Errorf("the nested repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, pkg)); diff != "" {
+		t.Errorf("the nested repository changed:\n%s", diff)
 	}
 }
 
@@ -287,8 +288,8 @@ func TestReclaimableIsReadOnly(t *testing.T) {
 	if gone.Reclaimable(kept) {
 		t.Fatal("a missing git reclaimed a worktree")
 	}
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 	if got := worktreeFiles(t, repo); got != links {
 		t.Errorf("a worktree gitdir changed:\n%s", got)
@@ -351,8 +352,8 @@ func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
 	if (Local{}).Reclaimable(kept) {
 		t.Fatal("a skip-worktree edit is reclaimable")
 	}
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
@@ -386,8 +387,8 @@ func TestACleanFilterDoesNotRun(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("a clean filter ran for an edit")
 	}
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
@@ -493,8 +494,8 @@ func TestASymlinkChangeIsNotReclaimable(t *testing.T) {
 	if (Local{}).Reclaimable(changed) {
 		t.Fatal("a retargeted symlink is reclaimable")
 	}
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
@@ -596,6 +597,132 @@ func withoutGit(env []string) []string {
 		kept = append(kept, v)
 	}
 	return kept
+}
+
+// mutation is the durable difference between two repository stamps.
+// macOS can keep returning a file git has already deleted until a later
+// listing, and that drop does not move the parent directory's mtime.
+// A rewritten file, a new name, or a directory whose mtime moved is a change.
+func mutation(before, after string) string {
+	if before == after {
+		return ""
+	}
+	b, bok := stampLines(before)
+	a, aok := stampLines(after)
+	if !bok || !aok {
+		return after
+	}
+	var diffs []string
+	for path, line := range b {
+		got, ok := a[path]
+		if !ok {
+			if parentUnchanged(path, b, a) {
+				continue
+			}
+			diffs = append(diffs, "- "+path)
+			continue
+		}
+		if got != line {
+			diffs = append(diffs, path)
+		}
+	}
+	for path := range a {
+		if _, ok := b[path]; !ok {
+			diffs = append(diffs, "+ "+path)
+		}
+	}
+	sort.Strings(diffs)
+	return strings.Join(diffs, "\n")
+}
+
+func parentUnchanged(path string, before, after map[string]string) bool {
+	parent := filepath.Dir(path)
+	if parent == path {
+		return false
+	}
+	b, bok := before[parent]
+	a, aok := after[parent]
+	return bok && aok && b == a
+}
+
+func stampLines(snapshot string) (map[string]string, bool) {
+	lines := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(snapshot, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		path, _, ok := splitStamp(line)
+		if !ok {
+			return nil, false
+		}
+		if _, dup := lines[path]; dup {
+			return nil, false
+		}
+		lines[path] = line
+	}
+	return lines, true
+}
+
+func splitStamp(line string) (path, rest string, ok bool) {
+	for i := 0; i+11 <= len(line); i++ {
+		if line[i] != ' ' {
+			continue
+		}
+		mode := line[i+1 : i+11]
+		if modeOk(mode) && (i+11 == len(line) || line[i+11] == ' ') {
+			if i == 0 {
+				return "", "", false
+			}
+			return line[:i], line[i+1:], true
+		}
+	}
+	return "", "", false
+}
+
+func modeOk(mode string) bool {
+	if len(mode) != 10 {
+		return false
+	}
+	switch mode[0] {
+	case 'd', '-', 'L', 'T', 'D', 'S', 'p', 'c', 'b', 'u':
+	default:
+		return false
+	}
+	for _, c := range mode[1:] {
+		switch c {
+		case 'r', 'w', 'x', '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func TestAStaleNameIsNotAWrite(t *testing.T) {
+	const before = "" +
+		". drwxr-xr-x 2026-11-30 08:36:23.1 +0000 UTC\n" +
+		"config -rw-r--r-- 2026-11-30 08:36:23.1 +0000 UTC bb\n" +
+		"objects drwxr-xr-x 2026-11-30 08:36:23.8 +0000 UTC\n" +
+		"objects/tmp_obj_x -rw------- 2026-11-30 08:36:23.8 +0000 UTC aa\n"
+	const after = "" +
+		". drwxr-xr-x 2026-11-30 08:36:23.1 +0000 UTC\n" +
+		"config -rw-r--r-- 2026-11-30 08:36:23.1 +0000 UTC bb\n" +
+		"objects drwxr-xr-x 2026-11-30 08:36:23.8 +0000 UTC\n"
+	if diff := mutation(before, after); diff != "" {
+		t.Fatalf("a dropped name whose directory did not change:\n%s", diff)
+	}
+	rewritten := strings.Replace(after, " bb", " cc", 1)
+	if mutation(before, rewritten) == "" {
+		t.Fatal("a rewritten file is not a change")
+	}
+	removed := strings.Replace(before, "2026-11-30 08:36:23.8 +0000 UTC\nobjects/tmp_obj_x", "2026-11-30 08:36:24.0 +0000 UTC\nobjects/tmp_obj_x", 1)
+	if mutation(removed, after) == "" {
+		t.Fatal("a delete that moves the directory is not a change")
+	}
+	created := after + "index -rw-r--r-- 2026-11-30 08:36:24.2 +0000 UTC dd\n"
+	if mutation(after, created) == "" {
+		t.Fatal("a new file is not a change")
+	}
 }
 
 func stamp(t *testing.T, repo string) string {

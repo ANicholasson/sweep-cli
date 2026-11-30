@@ -41,8 +41,8 @@ func TestARacySameSizeEditIsNotReclaimable(t *testing.T) {
 	if (Local{}).Reclaimable(kept) {
 		t.Fatal("a same-size edit that matches the cached stat is reclaimable")
 	}
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
