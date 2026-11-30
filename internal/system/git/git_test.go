@@ -391,6 +391,68 @@ func TestACleanFilterDoesNotRun(t *testing.T) {
 	}
 }
 
+func TestEndOfLineStillMatches(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("* text=auto filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("src\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes", "src.txt")
+	git(t, kept, "commit", "-q", "-m", "crlf")
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	git(t, repo, "config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
+	git(t, repo, "config", "filter.evil.process", "sh -c 'touch "+marker+"; cat'")
+	git(t, repo, "config", "filter.evil.required", "true")
+	git(t, kept, "read-tree", "HEAD")
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with converted line endings is not reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran")
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited worktree is reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran for an edit")
+	}
+}
+
+func TestWorkingTreeEncodingStillMatches(t *testing.T) {
+	_, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("src.txt working-tree-encoding=UTF-16\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	encoded := []byte{0xff, 0xfe}
+	for _, r := range "src\n" {
+		encoded = append(encoded, byte(r), 0)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes", "src.txt")
+	git(t, kept, "commit", "-q", "-m", "utf16")
+	git(t, kept, "read-tree", "HEAD")
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with a working-tree encoding is not reclaimable")
+	}
+	encoded = []byte{0xff, 0xfe}
+	for _, r := range "edited\n" {
+		encoded = append(encoded, byte(r), 0)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited encoded worktree is reclaimable")
+	}
+}
+
 func TestAModeChangeIsNotReclaimable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("this operating system does not track the executable bit")
@@ -416,11 +478,9 @@ func TestASymlinkChangeIsNotReclaimable(t *testing.T) {
 	if !(Local{}).Reclaimable(kept) {
 		t.Fatal("a worktree with a symlink is not reclaimable")
 	}
-	if err := os.Remove(filepath.Join(kept, "link")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("note.txt", filepath.Join(kept, "link")); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command("ln", "-sfn", "note.txt", filepath.Join(kept, "link"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ln: %v\n%s", err, out)
 	}
 	if (Local{}).Reclaimable(kept) {
 		t.Fatal("a retargeted symlink is reclaimable")

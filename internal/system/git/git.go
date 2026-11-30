@@ -155,9 +155,9 @@ func gitAbove(path string) (present, unchecked bool) {
 	}
 }
 
-// The work tree is compared by hashing its bytes with filters off.
-// diff-files --numstat hashes through the clean command named in the
-// repository's own config, and that command can be any program.
+// diff-files compares the work tree, including end-of-line conversion.
+// A clean or process command from the repository config is turned off
+// for that read: it can be any program.
 func (l Local) Reclaimable(path string) bool {
 	if !l.linked(path) {
 		return false
@@ -195,7 +195,7 @@ func (l Local) cleanTree(path string) bool {
 	if err != nil || code != 0 {
 		return false
 	}
-	if !l.worktreeMatches(path) {
+	if !l.worktreeClean(path) {
 		return false
 	}
 	out, _, code, err := l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
@@ -205,124 +205,57 @@ func (l Local) cleanTree(path string) bool {
 	return l.plainIndex(path)
 }
 
-// worktreeMatches reports whether every file in the index is the same file
-// on disk. The bytes are hashed with --no-filters, so a clean command from
-// the repository config does not run. An empty stat cache is not a change:
-// read-tree leaves it empty and the bytes can still match. A mode change is
-// a change when the repository tracks file modes.
-func (l Local) worktreeMatches(dir string) bool {
-	out, _, code, err := l.run(dir, "ls-files", "-s", "-z")
-	if err != nil || code != 0 {
-		return false
-	}
-	modes, ok := l.tracksModes(dir)
+// worktreeClean compares the work tree to the index with diff-files.
+// End-of-line conversion and working-tree encoding still apply. Each
+// filter's clean and process command is turned off for this read, and
+// the filter is not required, so a command from the repository config
+// does not run. An empty stat cache is not by itself a change.
+func (l Local) worktreeClean(dir string) bool {
+	off, ok := l.filtersOff(dir)
 	if !ok {
 		return false
 	}
-	var names, oids []string
-	for _, rec := range bytes.Split(out, []byte{0}) {
-		if len(rec) == 0 {
-			continue
-		}
-		tab := bytes.IndexByte(rec, '\t')
-		if tab < 0 {
-			return false
-		}
-		meta := bytes.Fields(rec[:tab])
-		name := string(rec[tab+1:])
-		if len(meta) != 3 || string(meta[2]) != "0" || strings.ContainsAny(name, "\n\r") {
-			return false
-		}
-		mode, oid := string(meta[0]), string(meta[1])
-		switch mode {
-		case "120000":
-			if !l.linkMatches(dir, name, oid) {
-				return false
-			}
-		case "100644", "100755":
-			if !regularFile(dir, name, mode, modes) {
-				return false
-			}
-			names = append(names, name)
-			oids = append(oids, oid)
-		default:
-			return false
-		}
-	}
-	return l.sameObjects(dir, names, oids)
+	out, _, code, err := l.run(dir, append(off, "diff-files", "--numstat")...)
+	return err == nil && code == 0 && len(bytes.TrimSpace(out)) == 0
 }
 
-func (l Local) tracksModes(dir string) (bool, bool) {
-	out, _, code, err := l.run(dir, "config", "--bool", "core.filemode")
-	if err != nil {
-		return false, false
+func (l Local) filtersOff(dir string) ([]string, bool) {
+	out, _, code, err := l.run(dir, "config", "--name-only", "--get-regexp", "^filter\\.")
+	if err != nil || (code != 0 && code != 1) {
+		return nil, false
 	}
 	if code == 1 {
-		return true, true
+		return nil, true
 	}
-	if code != 0 {
-		return false, false
-	}
-	switch strings.TrimSpace(string(out)) {
-	case "true":
-		return true, true
-	case "false":
-		return false, true
-	default:
-		return false, false
-	}
-}
-
-func regularFile(dir, name, mode string, modes bool) bool {
-	info, err := os.Lstat(filepath.Join(dir, name))
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	if !modes {
-		return true
-	}
-	exec := info.Mode()&0o111 != 0
-	return exec == (mode == "100755")
-}
-
-func (l Local) linkMatches(dir, name, oid string) bool {
-	target, err := os.Readlink(filepath.Join(dir, name))
-	if err != nil {
-		return false
-	}
-	out, _, code, err := l.runInput(dir, []byte(target), "hash-object", "--stdin", "--no-filters")
-	if err != nil || code != 0 {
-		return false
-	}
-	return strings.TrimSpace(string(out)) == oid
-}
-
-func (l Local) sameObjects(dir string, names, oids []string) bool {
-	if len(names) != len(oids) {
-		return false
-	}
-	if len(names) == 0 {
-		return true
-	}
-	var in bytes.Buffer
-	for _, name := range names {
-		in.WriteString(name)
-		in.WriteByte('\n')
-	}
-	out, _, code, err := l.runInput(dir, in.Bytes(), "hash-object", "--no-filters", "--stdin-paths")
-	if err != nil || code != 0 {
-		return false
-	}
-	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(got) != len(oids) {
-		return false
-	}
-	for i := range oids {
-		if got[i] != oids[i] {
-			return false
+	seen := map[string]bool{}
+	var names []string
+	for _, line := range bytes.Split(out, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
 		}
+		parts := bytes.Split(line, []byte{'.'})
+		if len(parts) < 3 || string(parts[0]) != "filter" {
+			return nil, false
+		}
+		name := string(bytes.Join(parts[1:len(parts)-1], []byte{'.'}))
+		if name == "" || strings.ContainsAny(name, "\n\r=") {
+			return nil, false
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
 	}
-	return true
+	var args []string
+	for _, name := range names {
+		args = append(args,
+			"-c", "filter."+name+".required=false",
+			"-c", "filter."+name+".process=",
+			"-c", "filter."+name+".clean=",
+		)
+	}
+	return args, true
 }
 
 // plainIndex is false when an index flag hides the work tree from
@@ -376,19 +309,12 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 }
 
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
-	return l.runInput(dir, nil, args...)
-}
-
-func (l Local) runInput(dir string, in []byte, args ...string) (stdout, stderr []byte, code int, err error) {
 	bin := l.Bin
 	if bin == "" {
 		bin = "git"
 	}
 	cmd := exec.Command(bin, append([]string{"-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", "-C", dir}, args...)...)
 	cmd.Env = isolatedEnv()
-	if in != nil {
-		cmd.Stdin = bytes.NewReader(in)
-	}
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
