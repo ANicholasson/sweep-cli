@@ -572,7 +572,10 @@ func innermost(file string, repos []string) string {
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	keepCopies(t)
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", append([]string{
+		"-c", "maintenance.auto=false",
+		"-c", "gc.auto=0",
+	}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append([]string{
 		"GIT_CONFIG_NOSYSTEM=1",

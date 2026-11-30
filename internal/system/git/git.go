@@ -78,11 +78,7 @@ func (l Local) git(dir string, args ...string) ([]byte, error) {
 	if bin == "" {
 		bin = "git"
 	}
-	argv := append([]string{
-		"-c", "core.fsmonitor=",
-		"-c", "core.untrackedCache=false",
-		"-C", dir,
-	}, args...)
+	argv := append(readArgs(dir), args...)
 	cmd := exec.Command(bin, argv...)
 	cmd.Env = isolatedEnv()
 	return cmd.Output()
@@ -387,7 +383,7 @@ func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []
 	if bin == "" {
 		bin = "git"
 	}
-	cmd := exec.Command(bin, append([]string{"-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", "--no-optional-locks", "-C", dir}, args...)...)
+	cmd := exec.Command(bin, append(readArgs(dir), args...)...)
 	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
@@ -474,6 +470,20 @@ func gitEntry(dir string) (present, unreadable bool) {
 		return false, false
 	}
 	return false, true
+}
+
+// readArgs is the git configuration for a read. Automatic maintenance
+// and packing take a lock under objects and then remove it, which changes
+// that directory. A read does not start them.
+func readArgs(dir string) []string {
+	return []string{
+		"-c", "core.fsmonitor=",
+		"-c", "core.untrackedCache=false",
+		"-c", "maintenance.auto=false",
+		"-c", "gc.auto=0",
+		"--no-optional-locks",
+		"-C", dir,
+	}
 }
 
 // isolatedEnv drops every GIT_ variable and the caller's locale, then sets
