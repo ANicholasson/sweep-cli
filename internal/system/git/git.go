@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
@@ -309,12 +310,68 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 }
 
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
+	env := isolatedEnv()
+	if index, ok := l.indexPath(dir); ok {
+		if staged, release, ok := holdIndex(index); ok {
+			defer release()
+			env = append(env, "GIT_INDEX_FILE="+staged)
+		}
+	}
+	return l.exec(dir, env, args...)
+}
+
+// indexPath is the index of dir. The read can refresh that file, so the
+// commands that follow use a copy and the repository's index stays as it was.
+func (l Local) indexPath(dir string) (string, bool) {
+	out, _, code, err := l.exec(dir, isolatedEnv(), "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil || code != 0 {
+		return "", false
+	}
+	path := strings.TrimSpace(string(out))
+	if path == "" || strings.Contains(path, "\n") {
+		return "", false
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+var indexHold sync.Mutex
+var indexCopy string
+
+func holdIndex(src string) (string, func(), bool) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", nil, false
+	}
+	indexHold.Lock()
+	if indexCopy == "" {
+		f, err := os.CreateTemp("", "sweep-index-")
+		if err != nil {
+			indexHold.Unlock()
+			return "", nil, false
+		}
+		indexCopy = f.Name()
+		if err := f.Close(); err != nil {
+			indexHold.Unlock()
+			return "", nil, false
+		}
+	}
+	if err := os.WriteFile(indexCopy, data, 0o600); err != nil {
+		indexHold.Unlock()
+		return "", nil, false
+	}
+	return indexCopy, indexHold.Unlock, true
+}
+
+func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
 	bin := l.Bin
 	if bin == "" {
 		bin = "git"
 	}
-	cmd := exec.Command(bin, append([]string{"-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", "-C", dir}, args...)...)
-	cmd.Env = isolatedEnv()
+	cmd := exec.Command(bin, append([]string{"-c", "core.fsmonitor=", "-c", "core.untrackedCache=false", "--no-optional-locks", "-C", dir}, args...)...)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

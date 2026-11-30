@@ -474,15 +474,23 @@ func TestASymlinkChangeIsNotReclaimable(t *testing.T) {
 	git(t, kept, "add", "--", "link")
 	git(t, kept, "commit", "-q", "-m", "link")
 	git(t, kept, "read-tree", "HEAD")
+	changed := filepath.Join(repo, "changed")
+	git(t, kept, "worktree", "add", "-q", "--no-checkout", "-b", "changed", changed, "HEAD")
+	git(t, changed, "read-tree", "HEAD")
+	if err := os.WriteFile(filepath.Join(changed, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(changed, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("note.txt", filepath.Join(changed, "link")); err != nil {
+		t.Fatal(err)
+	}
 	before := stamp(t, repo)
 	if !(Local{}).Reclaimable(kept) {
 		t.Fatal("a worktree with a symlink is not reclaimable")
 	}
-	cmd := exec.Command("ln", "-sfn", "note.txt", filepath.Join(kept, "link"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("ln: %v\n%s", err, out)
-	}
-	if (Local{}).Reclaimable(kept) {
+	if (Local{}).Reclaimable(changed) {
 		t.Fatal("a retargeted symlink is reclaimable")
 	}
 	if after := stamp(t, repo); after != before {
