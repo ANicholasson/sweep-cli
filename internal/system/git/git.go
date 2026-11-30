@@ -358,7 +358,20 @@ func holdIndex(src string) (string, func(), bool) {
 			return "", nil, false
 		}
 	}
+	info, err := os.Lstat(src)
+	if err != nil {
+		indexHold.Unlock()
+		return "", nil, false
+	}
 	if err := os.WriteFile(indexCopy, data, 0o600); err != nil {
+		indexHold.Unlock()
+		return "", nil, false
+	}
+	// Git compares a cache entry with the index file's mtime. A copy
+	// written now would be newer than every cached mtime, so a same-size
+	// edit that still matches the cached stat would look clean. The copy
+	// keeps the original mtime so that check still runs.
+	if err := os.Chtimes(indexCopy, info.ModTime(), info.ModTime()); err != nil {
 		indexHold.Unlock()
 		return "", nil, false
 	}
