@@ -342,6 +342,32 @@ func worktreeFiles(t *testing.T, repo string) string {
 	return b.String()
 }
 
+func TestALockedWorktreeIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("the worktree is not reclaimable before the lock")
+	}
+	git(t, repo, "worktree", "lock", "--reason", "leave it", "kept")
+	before := stamp(t, repo)
+	if !(Local{}).Linked(kept) {
+		t.Fatal("a locked worktree is not linked")
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a locked worktree is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+	git(t, repo, "worktree", "unlock", "kept")
+	before = stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("an unlocked worktree is not reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
 func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
 	repo, kept := oneWorktree(t)
 	git(t, kept, "update-index", "--skip-worktree", "src.txt")

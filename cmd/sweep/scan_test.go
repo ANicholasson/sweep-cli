@@ -457,6 +457,44 @@ func TestASkipWorktreeEditIsNotACandidate(t *testing.T) {
 	}
 }
 
+func TestALockedWorktreeIsNotACandidate(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	repo := filepath.Join(dir, "projects", "work-app")
+	kept := filepath.Join(repo, "kept")
+	gitCmd(t, repo, "worktree", "lock", "kept")
+	lock := filepath.Join(repo, ".git", "worktrees", "kept", "locked")
+	index := filepath.Join(repo, ".git", "worktrees", "kept", "index")
+	beforeLock, err := os.ReadFile(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeIndex, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects"))
+
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	if strings.Contains(got.stdout, kept) {
+		t.Fatalf("a locked worktree is a Candidate:\n%s", got.stdout)
+	}
+	afterLock, err := os.ReadFile(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterIndex, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeLock, afterLock) || !bytes.Equal(beforeIndex, afterIndex) {
+		t.Fatal("the lock or the index changed")
+	}
+}
+
 func TestANestedRepositoryKeepsAWorktreeFromTheScan(t *testing.T) {
 	b := build(t)
 	dir, _ := b.buildFixture(t)
