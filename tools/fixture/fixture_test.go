@@ -285,6 +285,11 @@ func recognised(dir, p string) (string, bool) {
 				if p == npmCachePath() && sharedLocation(w) == strings.TrimPrefix(p, "home/") {
 					return r.Kind.String(), true
 				}
+			case domain.LinkedWorktree:
+				info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p), ".git"))
+				if err == nil && info.Mode().IsRegular() {
+					return r.Kind.String(), true
+				}
 			}
 		}
 	}

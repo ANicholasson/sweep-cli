@@ -1,14 +1,17 @@
 package git
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
@@ -87,8 +90,8 @@ func TestLsFilesLeavesTheRepositoryUntouched(t *testing.T) {
 		t.Fatalf("State = %v, want Tracked", got)
 	}
 
-	if after := stamp(t, repo); after != before {
-		t.Errorf("the repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
@@ -112,8 +115,8 @@ func TestANestedRepositoryKeepsTheDirectory(t *testing.T) {
 	if got != safety.Tracked {
 		t.Errorf("State = %v, want Tracked", got)
 	}
-	if after := stamp(t, pkg); after != before {
-		t.Errorf("the nested repository changed:\n%s", after)
+	if diff := mutation(before, stamp(t, pkg)); diff != "" {
+		t.Errorf("the nested repository changed:\n%s", diff)
 	}
 }
 
@@ -202,6 +205,358 @@ func TestAnUnreadableDirectoryDoesNotHideANestedRepository(t *testing.T) {
 	}
 }
 
+func TestReclaimableIsReadOnly(t *testing.T) {
+	top := t.TempDir()
+	repo := filepath.Join(top, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note-again.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	git(t, repo, "read-tree", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--no-checkout", "-b", "kept", "kept", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "-b", "dirty", "dirty", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "-b", "loose", "loose", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--detach", "lost", "HEAD")
+	git(t, repo, "worktree", "add", "-q", "--detach", "same", "HEAD")
+	kept := filepath.Join(repo, "kept")
+	note := filepath.Join(kept, "note.txt")
+	if err := os.WriteFile(note, []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(note, filepath.Join(kept, "note-again.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "dirty", "note.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "loose", "extra.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lost := filepath.Join(repo, "lost")
+	if err := os.WriteFile(filepath.Join(lost, "only.txt"), []byte("only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, lost, "add", "--", "only.txt")
+	git(t, lost, "commit", "-q", "-m", "Only here")
+	for _, name := range []string{"kept", "dirty", "loose", "lost", "same"} {
+		git(t, filepath.Join(repo, name), "read-tree", "HEAD")
+	}
+	sub := submodule(t, repo)
+
+	before := stamp(t, repo)
+	links := worktreeFiles(t, repo)
+	local := Local{}
+	if !local.Reclaimable(kept) {
+		t.Fatal("kept is not reclaimable")
+	}
+	if local.Reclaimable(repo) {
+		t.Fatal("the main worktree is reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(repo, "dirty")) {
+		t.Fatal("a worktree with an uncommitted change is reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(repo, "loose")) {
+		t.Fatal("a worktree with an untracked file is reclaimable")
+	}
+	if local.Reclaimable(lost) {
+		t.Fatal("a worktree whose commits are on no branch or remote is reclaimable")
+	}
+	if !local.Reclaimable(filepath.Join(repo, "same")) {
+		t.Fatal("a detached worktree whose commit is on a branch is not reclaimable")
+	}
+	if local.Reclaimable(filepath.Join(kept, "no-such")) {
+		t.Fatal("a missing path is reclaimable")
+	}
+	if local.Reclaimable(sub) {
+		t.Fatal("a submodule is reclaimable")
+	}
+	gone := Local{Bin: filepath.Join(t.TempDir(), "missing-git")}
+	if gone.Reclaimable(kept) {
+		t.Fatal("a missing git reclaimed a worktree")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+	if got := worktreeFiles(t, repo); got != links {
+		t.Errorf("a worktree gitdir changed:\n%s", got)
+	}
+}
+
+func submodule(t *testing.T, repo string) string {
+	t.Helper()
+	sub := filepath.Join(repo, "vendor", "lib")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modules := filepath.Join(repo, ".git", "modules", "lib")
+	if err := os.MkdirAll(filepath.Dir(modules), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "init", "-q", "--separate-git-dir", modules, "-b", "main")
+	if err := os.WriteFile(filepath.Join(sub, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, sub, "add", "--", "lib.txt")
+	git(t, sub, "commit", "-q", "-m", "lib")
+	return sub
+}
+
+func worktreeFiles(t *testing.T, repo string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(repo, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != ".git" {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(repo, p)
+		if err != nil {
+			return err
+		}
+		b.WriteString(rel)
+		b.WriteByte(' ')
+		b.Write(data)
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	git(t, kept, "update-index", "--skip-worktree", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a skip-worktree edit is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
+func TestACleanFilterDoesNotRun(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes")
+	git(t, kept, "commit", "-q", "-m", "attrs")
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	git(t, repo, "config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
+	git(t, kept, "read-tree", "HEAD")
+	past := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(kept, "src.txt"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree whose bytes match is not reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran")
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited worktree is reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran for an edit")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
+func TestEndOfLineStillMatches(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("* text=auto filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("src\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes", "src.txt")
+	git(t, kept, "commit", "-q", "-m", "crlf")
+	marker := filepath.Join(t.TempDir(), "filter-ran")
+	git(t, repo, "config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
+	git(t, repo, "config", "filter.evil.process", "sh -c 'touch "+marker+"; cat'")
+	git(t, repo, "config", "filter.evil.required", "true")
+	git(t, kept, "read-tree", "HEAD")
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with converted line endings is not reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran")
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited worktree is reclaimable")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a clean filter ran for an edit")
+	}
+}
+
+func TestWorkingTreeEncodingStillMatches(t *testing.T) {
+	_, kept := oneWorktree(t)
+	if err := os.WriteFile(filepath.Join(kept, ".gitattributes"), []byte("src.txt working-tree-encoding=UTF-16\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	encoded := []byte{0xff, 0xfe}
+	for _, r := range "src\n" {
+		encoded = append(encoded, byte(r), 0)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", ".gitattributes", "src.txt")
+	git(t, kept, "commit", "-q", "-m", "utf16")
+	git(t, kept, "read-tree", "HEAD")
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with a working-tree encoding is not reclaimable")
+	}
+	encoded = []byte{0xff, 0xfe}
+	for _, r := range "edited\n" {
+		encoded = append(encoded, byte(r), 0)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an edited encoded worktree is reclaimable")
+	}
+}
+
+func TestAModeChangeIsNotReclaimable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this operating system does not track the executable bit")
+	}
+	_, kept := oneWorktree(t)
+	if err := os.Chmod(filepath.Join(kept, "src.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a mode change is reclaimable")
+	}
+}
+
+func TestASymlinkChangeIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	if err := os.Symlink("src.txt", filepath.Join(kept, "link")); err != nil {
+		t.Skip("this account cannot make a symlink")
+	}
+	git(t, kept, "add", "--", "link")
+	git(t, kept, "commit", "-q", "-m", "link")
+	git(t, kept, "read-tree", "HEAD")
+	changed := filepath.Join(repo, "changed")
+	git(t, kept, "worktree", "add", "-q", "--no-checkout", "-b", "changed", changed, "HEAD")
+	git(t, changed, "read-tree", "HEAD")
+	if err := os.WriteFile(filepath.Join(changed, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(changed, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("note.txt", filepath.Join(changed, "link")); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with a symlink is not reclaimable")
+	}
+	if (Local{}).Reclaimable(changed) {
+		t.Fatal("a retargeted symlink is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
+func TestAnAssumeUnchangedEditIsNotReclaimable(t *testing.T) {
+	_, kept := oneWorktree(t)
+	git(t, kept, "update-index", "--assume-unchanged", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("an assume-unchanged edit is reclaimable")
+	}
+}
+
+func TestANestedRepositoryKeepsTheWorktree(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	vendor := filepath.Join(kept, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, vendor, "init", "-q", "-b", "main")
+	git(t, vendor, "add", "--", "lib.txt")
+	git(t, vendor, "commit", "-q", "-m", "lib")
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", kept, "-c", "core.fsmonitor=", "ls-files", "-z", "--others", "--exclude-standard").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("vendor")) {
+		t.Fatalf("vendor is untracked, so this does not show the nested repository: %q", out)
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree that holds a nested repository is reclaimable")
+	}
+}
+
+func oneWorktree(t *testing.T) (repo, kept string) {
+	t.Helper()
+	repo = t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "src.txt"), []byte("src\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	git(t, repo, "worktree", "add", "-q", "-b", "kept", "kept", "HEAD")
+	return repo, filepath.Join(repo, "kept")
+}
+
 func innermost(file string, repos []string) string {
 	best := ""
 	for _, repo := range repos {
@@ -216,7 +571,11 @@ func innermost(file string, repos []string) string {
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	keepCopies(t)
+	cmd := exec.Command("git", append([]string{
+		"-c", "maintenance.auto=false",
+		"-c", "gc.auto=0",
+	}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append([]string{
 		"GIT_CONFIG_NOSYSTEM=1",
@@ -232,6 +591,70 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
+func keepCopies(t *testing.T) {
+	t.Helper()
+	if copyDir != "" {
+		return
+	}
+	dir := t.TempDir()
+	copyDir = dir
+	t.Cleanup(func() {
+		if copyDir == dir {
+			copyDir = ""
+		}
+	})
+}
+
+func TestAnUnreadableDirectoryIsNotReclaimable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	repo, kept := oneWorktree(t)
+	locked := filepath.Join(kept, "locked", "inner")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "s.txt"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked = filepath.Dir(locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	before := stamp(t, repo)
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree with an untracked file in a directory git cannot read is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
+func TestAnIndexCopyIsDropped(t *testing.T) {
+	_, kept := oneWorktree(t)
+	var copies []string
+	local := Local{Drop: func(p string) error {
+		copies = append(copies, p)
+		return nil
+	}}
+	if !local.Reclaimable(kept) {
+		t.Fatal("kept is not reclaimable")
+	}
+	if len(copies) == 0 {
+		t.Fatal("the index copy was kept")
+	}
+	for _, p := range copies {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("index copy: %v", err)
+		}
+		if !bytes.HasPrefix(data, []byte("DIRC")) {
+			t.Fatalf("index copy %s does not start with DIRC", p)
+		}
+	}
+}
+
 func withoutGit(env []string) []string {
 	var kept []string
 	for _, v := range env {
@@ -242,6 +665,132 @@ func withoutGit(env []string) []string {
 		kept = append(kept, v)
 	}
 	return kept
+}
+
+// mutation is the durable difference between two repository stamps.
+// macOS can keep returning a file git has already deleted until a later
+// listing, and that drop does not move the parent directory's mtime.
+// A rewritten file, a new name, or a directory whose mtime moved is a change.
+func mutation(before, after string) string {
+	if before == after {
+		return ""
+	}
+	b, bok := stampLines(before)
+	a, aok := stampLines(after)
+	if !bok || !aok {
+		return after
+	}
+	var diffs []string
+	for path, line := range b {
+		got, ok := a[path]
+		if !ok {
+			if parentUnchanged(path, b, a) {
+				continue
+			}
+			diffs = append(diffs, "- "+path)
+			continue
+		}
+		if got != line {
+			diffs = append(diffs, path)
+		}
+	}
+	for path := range a {
+		if _, ok := b[path]; !ok {
+			diffs = append(diffs, "+ "+path)
+		}
+	}
+	sort.Strings(diffs)
+	return strings.Join(diffs, "\n")
+}
+
+func parentUnchanged(path string, before, after map[string]string) bool {
+	parent := filepath.Dir(path)
+	if parent == path {
+		return false
+	}
+	b, bok := before[parent]
+	a, aok := after[parent]
+	return bok && aok && b == a
+}
+
+func stampLines(snapshot string) (map[string]string, bool) {
+	lines := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(snapshot, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		path, _, ok := splitStamp(line)
+		if !ok {
+			return nil, false
+		}
+		if _, dup := lines[path]; dup {
+			return nil, false
+		}
+		lines[path] = line
+	}
+	return lines, true
+}
+
+func splitStamp(line string) (path, rest string, ok bool) {
+	for i := 0; i+11 <= len(line); i++ {
+		if line[i] != ' ' {
+			continue
+		}
+		mode := line[i+1 : i+11]
+		if modeOk(mode) && (i+11 == len(line) || line[i+11] == ' ') {
+			if i == 0 {
+				return "", "", false
+			}
+			return line[:i], line[i+1:], true
+		}
+	}
+	return "", "", false
+}
+
+func modeOk(mode string) bool {
+	if len(mode) != 10 {
+		return false
+	}
+	switch mode[0] {
+	case 'd', '-', 'L', 'T', 'D', 'S', 'p', 'c', 'b', 'u':
+	default:
+		return false
+	}
+	for _, c := range mode[1:] {
+		switch c {
+		case 'r', 'w', 'x', '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func TestAStaleNameIsNotAWrite(t *testing.T) {
+	const before = "" +
+		". drwxr-xr-x 2026-11-30 08:36:23.1 +0000 UTC\n" +
+		"config -rw-r--r-- 2026-11-30 08:36:23.1 +0000 UTC bb\n" +
+		"objects drwxr-xr-x 2026-11-30 08:36:23.8 +0000 UTC\n" +
+		"objects/tmp_obj_x -rw------- 2026-11-30 08:36:23.8 +0000 UTC aa\n"
+	const after = "" +
+		". drwxr-xr-x 2026-11-30 08:36:23.1 +0000 UTC\n" +
+		"config -rw-r--r-- 2026-11-30 08:36:23.1 +0000 UTC bb\n" +
+		"objects drwxr-xr-x 2026-11-30 08:36:23.8 +0000 UTC\n"
+	if diff := mutation(before, after); diff != "" {
+		t.Fatalf("a dropped name whose directory did not change:\n%s", diff)
+	}
+	rewritten := strings.Replace(after, " bb", " cc", 1)
+	if mutation(before, rewritten) == "" {
+		t.Fatal("a rewritten file is not a change")
+	}
+	removed := strings.Replace(before, "2026-11-30 08:36:23.8 +0000 UTC\nobjects/tmp_obj_x", "2026-11-30 08:36:24.0 +0000 UTC\nobjects/tmp_obj_x", 1)
+	if mutation(removed, after) == "" {
+		t.Fatal("a delete that moves the directory is not a change")
+	}
+	created := after + "index -rw-r--r-- 2026-11-30 08:36:24.2 +0000 UTC dd\n"
+	if mutation(after, created) == "" {
+		t.Fatal("a new file is not a change")
+	}
 }
 
 func stamp(t *testing.T, repo string) string {

@@ -19,9 +19,20 @@ const (
 	Unknown
 )
 
-// Git is the port that reports the State of a path. It only reads.
+// Git is the port that reports the State of a path, and whether a linked
+// worktree can be reclaimed. It only reads.
 type Git interface {
 	State(path string) State
+	// Reclaimable reports whether path is a linked worktree, not the main
+	// one, with nothing uncommitted or untracked, whose commits exist on a
+	// branch or remote. A nested repository's tracked files, an index
+	// flag that hides a local edit, or a directory git could not list,
+	// keep it from being reclaimed. A missing git, or any failure, is false.
+	Reclaimable(path string) bool
+	// Linked reports whether path is a linked worktree root, not the main
+	// one. It does not ask whether the worktree can be reclaimed. A missing
+	// git, or any failure, is false.
+	Linked(path string) bool
 }
 
 // Keeps reports whether the Git rule keeps path. A path it keeps is never

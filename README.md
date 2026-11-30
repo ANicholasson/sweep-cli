@@ -64,8 +64,11 @@ time. A Candidate last used more than 30 days ago is marked Stale, unless
 the configuration file sets another threshold. A Candidate with no Project
 takes the newest modification inside it. The Scan leaves out a path that
 holds a file git tracks, and a path when git is missing or cannot answer.
-A path outside a work tree is still listed, and so is a path inside one
-that holds nothing git tracks. When git is missing or cannot answer, the
+A linked worktree is listed when nothing in it is uncommitted or untracked
+and its commits exist on a branch or remote. It is a Candidate of Kind
+Worktree, it has no Project, and the repository's main worktree is never
+a Candidate. A path outside a work tree is still listed, and so is a path
+inside one that holds nothing git tracks. When git is missing or cannot answer, the
 table names each kept path under `Git could not answer, so a path it might
 track is not a Candidate`. The JSON lists the same paths in `unanswered`,
 each with the error `git could not answer`. That list is empty when git
@@ -212,7 +215,7 @@ the last of those refusals applies only to a Clean that moves.
 
 sweep deletes files, so these rules are non-negotiable:
 
-1. Never delete git-tracked files, or a worktree with uncommitted changes.
+1. Never delete git-tracked files, or a worktree with uncommitted or untracked changes. A linked worktree that is clean, and whose commits exist on a branch or remote, is moved to the trash like any other Candidate. sweep runs no git command that changes a repository. A worktree that gains an uncommitted change after the Plan is a Skip under this rule. So is one that holds another repository's tracked files, one whose index hides a local edit, and one that git no longer tracks.
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
 3. If anything changed between the plan and the delete, skip that path.

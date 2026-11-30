@@ -12,7 +12,6 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 	"github.com/ANicholasson/sweep-cli/internal/system/files"
-	"github.com/ANicholasson/sweep-cli/internal/system/git"
 )
 
 func TestAJunctionRootIsResolvedOnce(t *testing.T) {
@@ -49,7 +48,7 @@ func TestAJunctionRootIsResolvedOnce(t *testing.T) {
 		t.Fatalf("roots = %v, want %s", roots, real)
 	}
 
-	got := scan.Scan(files.Disk{}, git.Local{}, sweeptest.Docker{}, roots, ecosystems.All(), time.Now(), scan.Settings{StaleAfter: domain.StaleAfter})
+	got := scan.Scan(files.Disk{}, readGit(), sweeptest.Docker{}, roots, ecosystems.All(), time.Now(), scan.Settings{StaleAfter: domain.StaleAfter})
 	want := filepath.Join(real, "app", "node_modules")
 	if len(got.Candidates) != 1 || !sameFile(t, got.Candidates[0].Path, want) {
 		t.Errorf("candidates = %+v, want %s", got.Candidates, want)

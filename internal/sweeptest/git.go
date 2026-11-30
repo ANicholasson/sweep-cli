@@ -120,6 +120,10 @@ func (g Git) State(p string) safety.State {
 	return safety.Outside
 }
 
+func (g Git) Reclaimable(string) bool { return false }
+
+func (g Git) Linked(string) bool { return false }
+
 // joinUnder joins rel onto top. A top of slash-separated form, such as Top,
 // stays slash-separated. An operating-system temp directory is joined with
 // the separator of this machine.

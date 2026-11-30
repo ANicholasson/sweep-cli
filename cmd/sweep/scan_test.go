@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -173,6 +174,17 @@ func TestScanOfTheFixture(t *testing.T) {
 		nothingInsideACandidate(t, scan(t, dir, root))
 	})
 
+	t.Run("the Scan lists the Answer key and nothing else", func(t *testing.T) {
+		out := scan(t, dir, root)
+		if len(out.Candidates) != len(key.Candidates) {
+			var got []string
+			for _, c := range out.Candidates {
+				got = append(got, c.Path)
+			}
+			t.Errorf("listed %d Candidates %v, and the Answer key lists %d", len(out.Candidates), got, len(key.Candidates))
+		}
+	})
+
 	t.Run("no Trap is listed", func(t *testing.T) {
 		out := scan(t, dir, root)
 		if len(key.Traps) == 0 {
@@ -274,18 +286,31 @@ func TestScanOfTheFixture(t *testing.T) {
 		}
 		for _, c := range out.Candidates {
 			if c.Project == "" {
-				if c.Kind != domain.Cache.String() || !sameDir(t, c.Path, cache) {
-					t.Errorf("%s: Project is empty, want only the Shared cache", c.Path)
-				}
 				used := newestInside(t, c.Path)
 				if !c.LastUsed.Equal(used) {
 					t.Errorf("%s: Last used = %s, and the newest file inside it is %s", c.Path, c.LastUsed, used)
 				}
-				if !c.Stale {
-					t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
-				}
-				if !strings.Contains(table.stdout, "\nShared caches\n") {
-					t.Errorf("the table does not group %s under Shared caches\n%s", c.Path, table.stdout)
+				switch c.Kind {
+				case domain.Cache.String():
+					if !sameDir(t, c.Path, cache) {
+						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
+					}
+					if !c.Stale {
+						t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
+					}
+					if !strings.Contains(table.stdout, "\nShared caches\n") {
+						t.Errorf("the table does not group %s under Shared caches\n%s", c.Path, table.stdout)
+					}
+				case domain.Worktree.String():
+					stale := used.Before(time.Now().Add(-30 * 24 * time.Hour))
+					if c.Stale != stale {
+						t.Errorf("%s: Stale = %v, want %v from the newest file inside it", c.Path, c.Stale, stale)
+					}
+					if !strings.Contains(table.stdout, "\n(no Project)\n") {
+						t.Errorf("the table does not group %s under (no Project)\n%s", c.Path, table.stdout)
+					}
+				default:
+					t.Errorf("%s: Project is empty, want a Shared cache or a Worktree", c.Path)
 				}
 				continue
 			}
@@ -401,6 +426,189 @@ func TestScanOfTheFixture(t *testing.T) {
 		}
 	})
 
+}
+
+func TestASkipWorktreeEditIsNotACandidate(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	index := filepath.Join(dir, "projects", "work-app", ".git", "worktrees", "kept", "index")
+	gitCmd(t, kept, "update-index", "--skip-worktree", "src.txt")
+	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects"))
+	if got.status != 0 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	if strings.Contains(got.stdout, "work-app/kept") {
+		t.Fatalf("a skip-worktree edit is a Candidate:\n%s", got.stdout)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the index changed")
+	}
+}
+
+func TestANestedRepositoryKeepsAWorktreeFromTheScan(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	vendor := filepath.Join(kept, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, vendor, "init", "-q", "-b", "main")
+	gitCmd(t, vendor, "add", "--", "lib.txt")
+	gitCmd(t, vendor, "commit", "-q", "-m", "lib")
+	exclude := filepath.Join(dir, "projects", "work-app", ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "-C", kept, "-c", "core.fsmonitor=", "ls-files", "-z", "--others", "--exclude-standard")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("vendor")) {
+		t.Fatalf("vendor is untracked, so this does not show the nested repository: %q", out)
+	}
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects"))
+	if got.status != 0 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	if strings.Contains(got.stdout, "work-app/kept") {
+		t.Fatalf("a worktree that holds a nested repository is a Candidate:\n%s", got.stdout)
+	}
+}
+
+func TestAnUnreadableDirectoryKeepsAWorktreeFromTheScan(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	locked := filepath.Join(kept, "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "inner", "s.txt"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	index := filepath.Join(dir, "projects", "work-app", ".git", "worktrees", "kept", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := b.run(t, dir, "scan", "--json", "--no-shared-caches", filepath.Join(dir, "projects", "work-app"))
+
+	if got.status != 1 {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, kept) {
+			t.Fatalf("a worktree git could not fully read is a Candidate:\n%s", got.stdout)
+		}
+	}
+	found := false
+	for _, u := range out.Unreadable {
+		if sameDir(t, u.Path, locked) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unreadable = %+v, want %s", out.Unreadable, locked)
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("the index changed")
+	}
+}
+
+func TestARootThatIsAWorktreeIsNotACandidate(t *testing.T) {
+	b := build(t)
+	dir, _ := b.buildFixture(t)
+	kept := filepath.Join(dir, "projects", "work-app", "kept")
+	projects := filepath.Join(dir, "projects")
+
+	holds := func(stdout string) bool {
+		t.Helper()
+		var out scanJSON
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range out.Candidates {
+			if sameDir(t, c.Path, kept) {
+				return true
+			}
+		}
+		return false
+	}
+	fromRoot := b.run(t, kept, "scan", "--json", "--no-shared-caches")
+	if fromRoot.status != 0 || fromRoot.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", fromRoot.status, fromRoot.stderr)
+	}
+	if holds(fromRoot.stdout) {
+		t.Fatalf("the current directory is a Candidate:\n%s", fromRoot.stdout)
+	}
+	named := b.run(t, dir, "scan", "--json", "--no-shared-caches", kept)
+	if named.status != 0 || holds(named.stdout) {
+		t.Fatalf("naming the worktree as a Root lists it:\n%s", named.stdout)
+	}
+	parent := b.run(t, dir, "scan", "--json", "--no-shared-caches", projects)
+	if parent.status != 0 || !holds(parent.stdout) {
+		t.Fatalf("a worktree beneath the Root is missing:\n%s", parent.stdout)
+	}
+	both := b.run(t, dir, "scan", "--json", "--no-shared-caches", kept, projects)
+	if both.status != 0 {
+		t.Fatalf("exit %d, stderr %q", both.status, both.stderr)
+	}
+	var out scanJSON
+	if err := json.Unmarshal([]byte(both.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, kept) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("kept is listed %d times, want once\n%s", n, both.stdout)
+	}
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, kept, "clean", "--dry-run", "--plan", planPath, "--all")
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	for _, c := range decodePlan(t, planPath).Candidates {
+		if sameDir(t, c.Path, kept) {
+			t.Fatalf("the Plan holds the Root %s", kept)
+		}
+	}
 }
 
 func TestASecondSpellingOfACandidateDoesNotChangeLastUsed(t *testing.T) {
@@ -1080,6 +1288,15 @@ func withCache(t *testing.T, roots []string, cache string) []string {
 	}
 	out := append([]string{}, roots...)
 	return append(out, cache)
+}
+
+func staleKind(t *testing.T, kind, path string, days int) bool {
+	t.Helper()
+	used := newestOutside(t, filepath.Dir(path), path)
+	if kind == domain.Worktree.String() {
+		used = newestInside(t, path)
+	}
+	return used.Before(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
 }
 
 func newestInside(t *testing.T, path string) time.Time {

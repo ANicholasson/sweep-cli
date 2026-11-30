@@ -19,6 +19,9 @@ import (
 type Local struct {
 	// Bin is the program to run. Empty runs git from PATH.
 	Bin string
+	// Drop removes a file this read created. The composition root sets it
+	// to the trash adapter, so the index copy does not stay behind.
+	Drop func(string) error
 }
 
 var _ safety.Git = Local{}
@@ -75,11 +78,7 @@ func (l Local) git(dir string, args ...string) ([]byte, error) {
 	if bin == "" {
 		bin = "git"
 	}
-	argv := append([]string{
-		"-c", "core.fsmonitor=",
-		"-c", "core.untrackedCache=false",
-		"-C", dir,
-	}, args...)
+	argv := append(readArgs(dir), args...)
 	cmd := exec.Command(bin, argv...)
 	cmd.Env = isolatedEnv()
 	return cmd.Output()
@@ -155,6 +154,268 @@ func gitAbove(path string) (present, unchecked bool) {
 	}
 }
 
+// diff-files compares the work tree, including end-of-line conversion.
+// A clean or process command from the repository config is turned off
+// for that read: it can be any program.
+func (l Local) Reclaimable(path string) bool {
+	if !l.linked(path) {
+		return false
+	}
+	nested, err := l.nested(path)
+	if err != nil || nested == safety.Tracked || nested == safety.Unknown {
+		return false
+	}
+	return l.cleanTree(path) && l.published(path)
+}
+
+// Linked reports a linked worktree root. The main worktree shares its git
+// directory with the common one.
+func (l Local) Linked(path string) bool { return l.linked(path) }
+
+func (l Local) linked(path string) bool {
+	top, ok := l.one(path, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if !ok || !sameFile(path, top) {
+		return false
+	}
+	gitDir, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-dir")
+	if !ok {
+		return false
+	}
+	common, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return ok && linkedGitDir(gitDir, common)
+}
+
+func linkedGitDir(gitDir, common string) bool {
+	return !sameFile(gitDir, common)
+}
+
+func (l Local) cleanTree(path string) bool {
+	_, _, code, err := l.run(path, "diff-index", "--cached", "--quiet", "HEAD")
+	if err != nil || code != 0 {
+		return false
+	}
+	if !l.worktreeClean(path) {
+		return false
+	}
+	out, errb, code, err := l.run(path, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil || code != 0 || len(bytes.Trim(out, "\x00")) != 0 {
+		return false
+	}
+	// git warns and still exits 0 when it cannot open a directory, so an
+	// untracked file inside that directory is missing from the listing.
+	if bytes.Contains(errb, []byte("could not open directory")) {
+		return false
+	}
+	return l.plainIndex(path)
+}
+
+// worktreeClean compares the work tree to the index with diff-files.
+// End-of-line conversion and working-tree encoding still apply. Each
+// filter's clean and process command is turned off for this read, and
+// the filter is not required, so a command from the repository config
+// does not run. An empty stat cache is not by itself a change.
+func (l Local) worktreeClean(dir string) bool {
+	off, ok := l.filtersOff(dir)
+	if !ok {
+		return false
+	}
+	out, _, code, err := l.run(dir, append(off, "diff-files", "--numstat")...)
+	return err == nil && code == 0 && len(bytes.TrimSpace(out)) == 0
+}
+
+func (l Local) filtersOff(dir string) ([]string, bool) {
+	out, _, code, err := l.run(dir, "config", "--name-only", "--get-regexp", "^filter\\.")
+	if err != nil || (code != 0 && code != 1) {
+		return nil, false
+	}
+	if code == 1 {
+		return nil, true
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, line := range bytes.Split(out, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		parts := bytes.Split(line, []byte{'.'})
+		if len(parts) < 3 || string(parts[0]) != "filter" {
+			return nil, false
+		}
+		name := string(bytes.Join(parts[1:len(parts)-1], []byte{'.'}))
+		if name == "" || strings.ContainsAny(name, "\n\r=") {
+			return nil, false
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	var args []string
+	for _, name := range names {
+		args = append(args,
+			"-c", "filter."+name+".required=false",
+			"-c", "filter."+name+".process=",
+			"-c", "filter."+name+".clean=",
+		)
+	}
+	return args, true
+}
+
+// plainIndex is false when an index flag hides the work tree from
+// diff-files. ls-files -v marks a skip-worktree entry with S and an
+// assume-unchanged entry with a lowercase letter. A plain cached entry
+// is H. The read does not change the index.
+func (l Local) plainIndex(path string) bool {
+	out, _, code, err := l.run(path, "ls-files", "-v", "-z")
+	if err != nil || code != 0 {
+		return false
+	}
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		if len(rec) < 2 || rec[0] != 'H' || rec[1] != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+func (l Local) published(path string) bool {
+	_, _, code, err := l.run(path, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	if code == 0 {
+		return true
+	}
+	if code != 1 {
+		return false
+	}
+	out, _, code, err := l.run(path, "for-each-ref", "--format=%(objectname)", "--contains", "HEAD", "refs/heads", "refs/remotes")
+	if err != nil || code != 0 {
+		return false
+	}
+	return len(bytes.TrimSpace(out)) > 0
+}
+
+func (l Local) one(dir string, args ...string) (string, bool) {
+	out, _, code, err := l.run(dir, args...)
+	if err != nil || code != 0 {
+		return "", false
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" || strings.Contains(line, "\n") {
+		return "", false
+	}
+	return line, true
+}
+
+func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
+	env := isolatedEnv()
+	if index, ok := l.indexPath(dir); ok {
+		if staged, release, ok := holdIndex(index, l.Drop); ok {
+			defer release()
+			env = append(env, "GIT_INDEX_FILE="+staged)
+		}
+	}
+	return l.exec(dir, env, args...)
+}
+
+// indexPath is the index of dir. The read can refresh that file, so the
+// commands that follow use a copy and the repository's index stays as it was.
+func (l Local) indexPath(dir string) (string, bool) {
+	out, _, code, err := l.exec(dir, isolatedEnv(), "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil || code != 0 {
+		return "", false
+	}
+	path := strings.TrimSpace(string(out))
+	if path == "" || strings.Contains(path, "\n") {
+		return "", false
+	}
+	if _, err := os.Lstat(path); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+// copyDir is where the index copy is written. Empty uses the default
+// temporary directory. A test points it at a directory the test removes.
+var copyDir string
+
+func holdIndex(src string, drop func(string) error) (string, func(), bool) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", nil, false
+	}
+	f, err := os.CreateTemp(copyDir, "sweep-index-")
+	if err != nil {
+		return "", nil, false
+	}
+	path := f.Name()
+	release := func() {
+		if drop != nil {
+			_ = drop(path)
+		}
+	}
+	if err := f.Close(); err != nil {
+		release()
+		return "", nil, false
+	}
+	info, err := os.Lstat(src)
+	if err != nil {
+		release()
+		return "", nil, false
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		release()
+		return "", nil, false
+	}
+	// Git compares a cache entry with the index file's mtime. A copy
+	// written now would be newer than every cached mtime, so a same-size
+	// edit that still matches the cached stat would look clean. The copy
+	// keeps the original mtime so that check still runs.
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		release()
+		return "", nil, false
+	}
+	return path, release, true
+}
+
+func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
+	bin := l.Bin
+	if bin == "" {
+		bin = "git"
+	}
+	cmd := exec.Command(bin, append(readArgs(dir), args...)...)
+	cmd.Env = env
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	if err == nil {
+		return out.Bytes(), errb.Bytes(), 0, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return out.Bytes(), errb.Bytes(), exit.ExitCode(), nil
+	}
+	return nil, nil, 0, err
+}
+
+func sameFile(a, b string) bool {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ia, ib)
+}
+
 // nested reports Tracked when a repository inside path, and not path
 // itself, holds a file git tracks. It reports Unknown when that question
 // fails. An empty State means no nested repository tracks a file.
@@ -214,6 +475,20 @@ func gitEntry(dir string) (present, unreadable bool) {
 		return false, false
 	}
 	return false, true
+}
+
+// readArgs is the git configuration for a read. Automatic maintenance
+// and packing take a lock under objects and then remove it, which changes
+// that directory. A read does not start them.
+func readArgs(dir string) []string {
+	return []string{
+		"-c", "core.fsmonitor=",
+		"-c", "core.untrackedCache=false",
+		"-c", "maintenance.auto=false",
+		"-c", "gc.auto=0",
+		"--no-optional-locks",
+		"-C", dir,
+	}
 }
 
 // isolatedEnv drops every GIT_ variable and the caller's locale, then sets

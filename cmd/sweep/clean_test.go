@@ -1049,6 +1049,9 @@ func splitByAge(t *testing.T, key answerKey, at func(string) string) (stale, rec
 		}
 		path := at(c.Path)
 		used := newestOutside(t, filepath.Dir(path), path)
+		if c.Kind == "Worktree" {
+			used = newestInside(t, path)
+		}
 		if used.Before(limit) {
 			stale = append(stale, path)
 		} else {

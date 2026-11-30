@@ -109,7 +109,10 @@ const (
 //
 // The Git rule is next. A path the Git rule keeps is a Skip, and so is a
 // Candidate that holds a directory that cannot be read, because a
-// repository with tracked files could be inside it.
+// repository with tracked files could be inside it. A linked worktree is
+// a Skip unless the Git port still says it can be reclaimed. That includes
+// one whose files git no longer tracks. It is not treated as an ordinary
+// untracked directory.
 //
 // The Fingerprint rule is last. A Candidate whose Fingerprint no longer
 // matches is a Skip.
@@ -126,7 +129,7 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
 			continue
 		}
-		if safety.Keeps(git, c.Path) || !readable(files, c.Path) {
+		if !readable(files, c.Path) || gitKeeps(git, c.Path) {
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Git})
 			continue
 		}
@@ -156,6 +159,17 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 // reach walks from the shallowest Root that contains candidate, one
 // component at a time. It lists only a directory it has already seen is
 // not a Link, and it takes the next path from that listing.
+// gitKeeps reports whether the Git rule keeps path. A linked worktree is
+// kept unless it can still be reclaimed, even when it holds no tracked
+// file of its own. Any other path is kept when it holds a file git tracks
+// or git cannot answer.
+func gitKeeps(git safety.Git, path string) bool {
+	if git.Linked(path) {
+		return !git.Reclaimable(path)
+	}
+	return safety.Keeps(git, path)
+}
+
 func reach(files scan.Files, roots []domain.Root, candidate string) (domain.Root, reached) {
 	root, ok := shallowest(roots, candidate)
 	if !ok {
