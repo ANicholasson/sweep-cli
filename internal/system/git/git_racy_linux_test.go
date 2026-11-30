@@ -6,7 +6,9 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -80,6 +82,20 @@ func matchCachedStat(index, name string, mtime, ctime time.Time) error {
 		off += raw + (8-raw%8)%8
 	}
 	return os.ErrNotExist
+}
+
+func gitPath(t *testing.T, dir, name string) string {
+	t.Helper()
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-path", name)
+	cmd.Env = append([]string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+	}, withoutGit(os.Environ())...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func putTime(b []byte, when time.Time) {
