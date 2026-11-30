@@ -176,11 +176,14 @@ func (l Local) Reclaimable(path string) bool {
 func (l Local) Linked(path string) bool { return l.linked(path) }
 
 func (l Local) locked(path string) bool {
-	file, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-path", "locked")
+	// Join the name onto the git directory. rev-parse --git-path follows a
+	// link in the last component, so a lock whose target is missing would
+	// look absent. Lstat does not follow that link.
+	dir, ok := l.one(path, "rev-parse", "--path-format=absolute", "--git-dir")
 	if !ok {
 		return true
 	}
-	_, err := os.Lstat(file)
+	_, err := os.Lstat(filepath.Join(dir, "locked"))
 	return !errors.Is(err, os.ErrNotExist)
 }
 
