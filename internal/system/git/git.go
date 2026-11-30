@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
@@ -20,6 +19,9 @@ import (
 type Local struct {
 	// Bin is the program to run. Empty runs git from PATH.
 	Bin string
+	// Drop removes a file this read created. The composition root sets it
+	// to the trash adapter, so the index copy does not stay behind.
+	Drop func(string) error
 }
 
 var _ safety.Git = Local{}
@@ -312,7 +314,7 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
 	env := isolatedEnv()
 	if index, ok := l.indexPath(dir); ok {
-		if staged, release, ok := holdIndex(index); ok {
+		if staged, release, ok := holdIndex(index, l.Drop); ok {
 			defer release()
 			env = append(env, "GIT_INDEX_FILE="+staged)
 		}
@@ -337,45 +339,47 @@ func (l Local) indexPath(dir string) (string, bool) {
 	return path, true
 }
 
-var indexHold sync.Mutex
-var indexCopy string
+// copyDir is where the index copy is written. Empty uses the default
+// temporary directory. A test points it at a directory the test removes.
+var copyDir string
 
-func holdIndex(src string) (string, func(), bool) {
+func holdIndex(src string, drop func(string) error) (string, func(), bool) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return "", nil, false
 	}
-	indexHold.Lock()
-	if indexCopy == "" {
-		f, err := os.CreateTemp("", "sweep-index-")
-		if err != nil {
-			indexHold.Unlock()
-			return "", nil, false
+	f, err := os.CreateTemp(copyDir, "sweep-index-")
+	if err != nil {
+		return "", nil, false
+	}
+	path := f.Name()
+	release := func() {
+		if drop != nil {
+			_ = drop(path)
 		}
-		indexCopy = f.Name()
-		if err := f.Close(); err != nil {
-			indexHold.Unlock()
-			return "", nil, false
-		}
+	}
+	if err := f.Close(); err != nil {
+		release()
+		return "", nil, false
 	}
 	info, err := os.Lstat(src)
 	if err != nil {
-		indexHold.Unlock()
+		release()
 		return "", nil, false
 	}
-	if err := os.WriteFile(indexCopy, data, 0o600); err != nil {
-		indexHold.Unlock()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		release()
 		return "", nil, false
 	}
 	// Git compares a cache entry with the index file's mtime. A copy
 	// written now would be newer than every cached mtime, so a same-size
 	// edit that still matches the cached stat would look clean. The copy
 	// keeps the original mtime so that check still runs.
-	if err := os.Chtimes(indexCopy, info.ModTime(), info.ModTime()); err != nil {
-		indexHold.Unlock()
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		release()
 		return "", nil, false
 	}
-	return indexCopy, indexHold.Unlock, true
+	return path, release, true
 }
 
 func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {

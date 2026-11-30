@@ -273,7 +273,7 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 		}
 		bin = mover
 	}
-	result := clean.Run(files.Disk{}, git.Local{}, bin, parsed, how)
+	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how)
 	if err := report.Clean(stdout, result); err != nil {
 		say(stderr, err)
 		return incomplete
@@ -658,9 +658,13 @@ func scanTree(given []string, shared bool, staleAfter *time.Duration) (scan.Resu
 			settings.SharedCaches = true
 		}
 	}
-	result := scan.Scan(files.Disk{}, git.Local{}, docker.Local{}, roots, ecosystems.All(), time.Now(), settings)
+	result := scan.Scan(files.Disk{}, readGit(), docker.Local{}, roots, ecosystems.All(), time.Now(), settings)
 	result.Configuration = cfg.Path
 	return result, ignore, nil
+}
+
+func readGit() git.Local {
+	return git.Local{Drop: trash.Drop}
 }
 
 func configuration() (domain.Configuration, error) {
