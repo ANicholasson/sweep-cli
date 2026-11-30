@@ -368,6 +368,28 @@ func TestALockedWorktreeIsNotReclaimable(t *testing.T) {
 	}
 }
 
+func TestALockThatIsALinkIsNotReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	out, err := exec.Command("git", "-C", kept, "rev-parse", "--path-format=absolute", "--git-dir").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(strings.TrimSpace(string(out)), "locked")
+	if err := os.Symlink("nowhere", lock); err != nil {
+		t.Skip("this account cannot make a symlink")
+	}
+	before := stamp(t, repo)
+	if !(Local{}).Linked(kept) {
+		t.Fatal("a worktree whose lock is a link is not linked")
+	}
+	if (Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree whose lock is a link is reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
 func TestASkipWorktreeEditIsNotReclaimable(t *testing.T) {
 	repo, kept := oneWorktree(t)
 	git(t, kept, "update-index", "--skip-worktree", "src.txt")
