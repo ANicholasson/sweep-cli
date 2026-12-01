@@ -520,6 +520,55 @@ func TestCleanSkipsAWorktreeThatGainsAnUncommittedChange(t *testing.T) {
 	}
 }
 
+func TestCleanSkipsAWorktreeLockedAfterThePlan(t *testing.T) {
+	if !movesToTrash() {
+		t.Skip("this operating system has no trash yet, so a Clean removes nothing")
+	}
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.data = filepath.Join(dir, "trash-home")
+	repo := filepath.Join(dir, "projects", "work-app")
+	kept := filepath.Join(repo, "kept")
+	root := filepath.Join(dir, filepath.FromSlash(key.Root))
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", kept, "--kind", "Worktree", root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	planned := decodePlan(t, planPath)
+	if len(planned.Candidates) != 1 || !sameDir(t, planned.Candidates[0].Path, kept) {
+		t.Fatalf("Plan paths = %v, want only %s", planPaths(t, planned), kept)
+	}
+	gitCmd(t, repo, "worktree", "lock", "--reason", "leave it", "kept")
+	lock := filepath.Join(repo, ".git", "worktrees", "kept", "locked")
+	before, err := os.ReadFile(lock)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("the lock is %q, %v", before, err)
+	}
+
+	got := b.run(t, dir, "clean", "--plan", planPath)
+	if got.status != 1 {
+		t.Fatalf("exit %d, want 1, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if !strings.Contains(got.stdout, "Git rule") || !strings.Contains(got.stdout, kept) {
+		t.Errorf("stdout is\n%s\nwant a Skip of %s under the Git rule", got.stdout, kept)
+	}
+	if strings.Contains(got.stdout, "Fingerprint rule") {
+		t.Errorf("stdout is\n%s\nwant the Git rule, which is checked first", got.stdout)
+	}
+	body, err := os.ReadFile(filepath.Join(kept, "src.txt"))
+	if err != nil || string(body) != "fn main() {}\n" {
+		t.Errorf("the worktree file is %q, %v", body, err)
+	}
+	after, err := os.ReadFile(lock)
+	if err != nil || string(after) != string(before) {
+		t.Errorf("the lock is %q, %v", after, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "projects", "stale-app", "node_modules")); err != nil {
+		t.Errorf("a Candidate that was not in the Plan was moved: %v", err)
+	}
+}
+
 func TestCleanSkipsAWorktreeAfterCachedRemoval(t *testing.T) {
 	if !movesToTrash() {
 		t.Skip("this operating system has no trash yet, so a Clean removes nothing")
