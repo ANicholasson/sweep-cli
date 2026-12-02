@@ -65,9 +65,11 @@ the configuration file sets another threshold. A Candidate with no Project
 takes the newest modification inside it. The Scan leaves out a path that
 holds a file git tracks, and a path when git is missing or cannot answer.
 A linked worktree is listed when nothing in it is uncommitted or untracked,
-its commits exist on a branch or remote, and it is not locked. It is a
-Candidate of Kind Worktree, it has no Project, and the repository's main
-worktree is never a Candidate. A path outside a work tree is still listed,
+its commits exist on a branch or remote, and it is not locked. An ignored
+file inside it, such as `.env`, does not keep it from being listed, and a
+Clean moves that file to the trash with the worktree. It is a Candidate of
+Kind Worktree, it has no Project, and the repository's main worktree is
+never a Candidate. A path outside a work tree is still listed,
 and so is a path inside one that holds nothing git tracks. When git is missing or cannot answer, the
 table names each kept path under `Git could not answer, so a path it might
 track is not a Candidate`. The JSON lists the same paths in `unanswered`,
@@ -215,7 +217,20 @@ the last of those refusals applies only to a Clean that moves.
 
 sweep deletes files, so these rules are non-negotiable:
 
-1. Never delete git-tracked files, or a worktree with uncommitted or untracked changes. A linked worktree that is clean, whose commits exist on a branch or remote, and that is not locked, is moved to the trash like any other Candidate. sweep runs no git command that changes a repository. A worktree that gains an uncommitted change after the Plan is a Skip under this rule. So is one that is locked, one that holds another repository's tracked files, one whose index hides a local edit, and one that git no longer tracks.
+1. A file git tracks is left in place, except inside a worktree Candidate
+   that a Clean takes. A worktree with uncommitted or untracked changes is
+   never a Candidate. An ignored file, such as `.env`, is not an untracked
+   change. It does not keep a linked worktree from being a Candidate, and a
+   Clean moves that file to the trash with the worktree. A linked worktree
+   that is clean, whose commits exist on a branch or remote, and that is
+   not locked, is moved to the trash like any other Candidate, tracked
+   files included. `--delete` of that Candidate removes those tracked files
+   permanently. sweep runs no git command that changes a repository, so
+   `git worktree list` then shows that worktree as prunable. A worktree
+   that gains an uncommitted change after the Plan is a Skip under this
+   rule. So is one that is locked, one that holds another repository's
+   tracked files, one whose index hides a local edit, and one that git no
+   longer tracks.
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
 3. If anything changed between the plan and the delete, skip that path.
