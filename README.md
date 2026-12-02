@@ -66,8 +66,9 @@ takes the newest modification inside it. The Scan leaves out a path that
 holds a file git tracks, and a path when git is missing or cannot answer.
 A linked worktree is listed when nothing in it is uncommitted or untracked,
 its commits exist on a branch or remote, and it is not locked. An ignored
-file inside it, such as `.env`, does not keep it from being listed, and a
-Clean moves that file to the trash with the worktree. It is a Candidate of
+file inside it, such as `.env`, does not keep it from being listed. A
+Clean takes that file with the worktree: to the trash by default, and
+removed permanently with `--delete`. It is a Candidate of
 Kind Worktree, it has no Project, and the repository's main worktree is
 never a Candidate. A path outside a work tree is still listed,
 and so is a path inside one that holds nothing git tracks. When git is missing or cannot answer, the
@@ -220,8 +221,9 @@ sweep deletes files, so these rules are non-negotiable:
 1. A file git tracks is left in place, except inside a worktree Candidate
    that a Clean takes. A worktree with uncommitted or untracked changes is
    never a Candidate. An ignored file, such as `.env`, is not an untracked
-   change. It does not keep a linked worktree from being a Candidate, and a
-   Clean moves that file to the trash with the worktree. A linked worktree
+   change. It does not keep a linked worktree from being a Candidate. A
+   Clean takes that file with the worktree: to the trash by default, and
+   removed permanently with `--delete`. A linked worktree
    that is clean, whose commits exist on a branch or remote, and that is
    not locked, is moved to the trash like any other Candidate, tracked
    files included. `--delete` of that Candidate removes those tracked files
