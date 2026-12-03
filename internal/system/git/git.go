@@ -428,7 +428,15 @@ func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	err = cmd.Run()
+	done, err := watchCommand(cmd)
+	if err != nil {
+		if errors.Is(err, errInterrupted) {
+			return nil, nil, 1, err
+		}
+		return nil, nil, 0, err
+	}
+	err = cmd.Wait()
+	commandDone(done)
 	if err == nil {
 		return out.Bytes(), errb.Bytes(), 0, nil
 	}
