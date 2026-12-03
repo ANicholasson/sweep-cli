@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -68,10 +69,10 @@ func interruptScan(t *testing.T, b binaries, dir, repo string, gitBin func(*test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		stopScan(cmd.Process.Pid)
 	})
 	if !waitForIndexCopy(t, tmp, cmd.Process.Pid) {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		stopScan(cmd.Process.Pid)
 		_ = cmd.Wait()
 		t.Fatalf("no index copy appeared\nstdout %s\nstderr %s", stdout.String(), stderr.String())
 	}
@@ -151,8 +152,94 @@ func waitExit(cmd *exec.Cmd) error {
 	case err := <-done:
 		return err
 	case <-time.After(10 * time.Second):
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		stopScan(cmd.Process.Pid)
 		return errors.New("the Scan did not exit after SIGINT")
+	}
+}
+
+// stopScan stops pid and every process group it started. Git runs in its
+// own group, so killing only the Scan's group would leave that git running.
+func stopScan(pid int) {
+	var groups []int
+	seen := map[int]bool{}
+	var walk func(int)
+	walk = func(p int) {
+		if p <= 1 || seen[p] {
+			return
+		}
+		seen[p] = true
+		for _, child := range childPIDs(p) {
+			walk(child)
+			pgid, err := syscall.Getpgid(child)
+			if err == nil && pgid > 1 {
+				groups = append(groups, pgid)
+			}
+		}
+	}
+	walk(pid)
+	killed := map[int]bool{}
+	for _, pgid := range groups {
+		if killed[pgid] {
+			continue
+		}
+		killed[pgid] = true
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+func childPIDs(parent int) []int {
+	out, err := exec.Command("ps", "-ax", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		return nil
+	}
+	var kids []int
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil || ppid != parent {
+			continue
+		}
+		kids = append(kids, pid)
+	}
+	return kids
+}
+
+func TestStopScanKillsASeparateProcessGroup(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is not on PATH")
+	}
+	cmd := exec.Command("sh", "-c", "setsid sleep 60 & wait")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopScan(cmd.Process.Pid) })
+	var sleeper, group int
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && sleeper == 0 {
+		for _, child := range childPIDs(cmd.Process.Pid) {
+			pgid, err := syscall.Getpgid(child)
+			if err != nil || pgid <= 1 || pgid == cmd.Process.Pid {
+				continue
+			}
+			sleeper, group = child, pgid
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sleeper == 0 {
+		t.Fatal("no separate process group appeared")
+	}
+	stopScan(cmd.Process.Pid)
+	_ = cmd.Wait()
+	time.Sleep(100 * time.Millisecond)
+	if err := syscall.Kill(sleeper, 0); err == nil {
+		t.Fatalf("process %d in group %d is still running", sleeper, group)
 	}
 }
 
