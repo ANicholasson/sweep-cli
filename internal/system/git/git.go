@@ -328,12 +328,21 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 }
 
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
+	// The signal handler has dropped any copy and is ending the process.
+	// A git read here would use the repository's own index, and that read
+	// can refresh it.
+	if interrupted() {
+		return nil, nil, 1, errInterrupted
+	}
 	env := isolatedEnv()
 	if index, ok := l.indexPath(dir); ok {
 		if staged, release, ok := holdIndex(index, l.Drop); ok {
 			defer release()
 			env = append(env, "GIT_INDEX_FILE="+staged)
 		}
+	}
+	if interrupted() {
+		return nil, nil, 1, errInterrupted
 	}
 	return l.exec(dir, env, args...)
 }
@@ -360,41 +369,52 @@ func (l Local) indexPath(dir string) (string, bool) {
 var copyDir string
 
 func holdIndex(src string, drop func(string) error) (string, func(), bool) {
+	// The handler is installed before the copy exists, so an interrupt
+	// during this function waits until the copy is on the list and then
+	// drops it. The list stays locked through the writes so a drop cannot
+	// be followed by another write of the same name.
+	armInterrupt()
+	heldMu.Lock()
+	if dying {
+		heldMu.Unlock()
+		return "", nil, false
+	}
 	data, err := os.ReadFile(src)
 	if err != nil {
+		heldMu.Unlock()
 		return "", nil, false
 	}
 	f, err := os.CreateTemp(copyDir, "sweep-index-")
 	if err != nil {
+		heldMu.Unlock()
 		return "", nil, false
 	}
 	path := f.Name()
-	release := func() {
-		if drop != nil {
-			_ = drop(path)
-		}
-	}
-	if err := f.Close(); err != nil {
+	heldIndexes = append(heldIndexes, heldIndex{path: path, drop: drop})
+	release := func() { releaseIndex(path, drop) }
+	giveUp := func() (string, func(), bool) {
+		heldMu.Unlock()
 		release()
 		return "", nil, false
+	}
+	if err := f.Close(); err != nil {
+		return giveUp()
 	}
 	info, err := os.Lstat(src)
 	if err != nil {
-		release()
-		return "", nil, false
+		return giveUp()
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
-		release()
-		return "", nil, false
+		return giveUp()
 	}
 	// Git compares a cache entry with the index file's mtime. A copy
 	// written now would be newer than every cached mtime, so a same-size
 	// edit that still matches the cached stat would look clean. The copy
 	// keeps the original mtime so that check still runs.
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-		release()
-		return "", nil, false
+		return giveUp()
 	}
+	heldMu.Unlock()
 	return path, release, true
 }
 
