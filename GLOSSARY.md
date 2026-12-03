@@ -23,7 +23,7 @@ What sort of leftover a Candidate is: Dependencies, Build output, Cache, Models 
 _Avoid_: type, category
 
 **Worktree**:
-A linked git worktree, never a repository's main one. It is a Candidate only when nothing in it is uncommitted or untracked, its commits exist on a branch or remote, and it is not locked.
+A linked git worktree, never a repository's main one. It is a Candidate only when nothing in it is uncommitted or untracked, its commits exist on a branch or remote, and it is not locked. An ignored file inside it, such as `.env`, does not keep it from being a Candidate. A Clean takes that file with the Worktree: to the trash by default, and removed permanently with `--delete`.
 _Avoid_: checkout, working copy
 
 **Link**:
@@ -102,7 +102,7 @@ One of the three rules a Clean can never break and no setting can switch off: th
 _Avoid_: check, guard, policy
 
 **Git rule**:
-sweep never touches a file git tracks, or a Worktree with uncommitted or untracked changes. A linked Worktree is a Candidate when nothing in it is uncommitted or untracked, its commits exist on a branch or remote, and it is not locked, even though it holds files git tracks. It is not a Candidate when it holds another repository's tracked files, when an index flag hides a local edit, when git cannot list a directory inside it, or when it is locked. Any other path that holds a file git tracks is never a Candidate. A path is never a Candidate when git is missing or cannot answer. A linked Worktree that is no longer reclaimable after the Plan is a Skip, including when git no longer tracks its files and when it is locked.
+A file git tracks is left in place, except inside a Worktree Candidate that a Clean takes. A Worktree with uncommitted or untracked changes is never a Candidate. An ignored file, such as `.env`, is not an untracked change. It does not keep a linked Worktree from being a Candidate. A Clean takes that file with the Worktree: to the trash by default, and removed permanently with `--delete`. A linked Worktree is a Candidate when nothing in it is uncommitted or untracked, its commits exist on a branch or remote, and it is not locked, even though it holds files git tracks. A Clean moves that Worktree to the trash, tracked files included. `--delete` of that Candidate removes those tracked files permanently. sweep runs no git command that changes a repository, so `git worktree list` then shows that worktree as prunable. It is not a Candidate when it holds another repository's tracked files, when an index flag hides a local edit, when git cannot list a directory inside it, or when it is locked. Any other path that holds a file git tracks is never a Candidate. A path is never a Candidate when git is missing or cannot answer. A linked Worktree that is no longer reclaimable after the Plan is a Skip, including when git no longer tracks its files and when it is locked.
 
 **Root rule**:
 sweep never follows a Link out of a Root and never touches a path outside the Roots.
