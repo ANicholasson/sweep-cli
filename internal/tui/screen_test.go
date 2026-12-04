@@ -97,6 +97,52 @@ func TestTheScreenStartsFromTheDefaultPick(t *testing.T) {
 	}
 }
 
+func TestTheScreenPutsWorktreesUnderOneHeading(t *testing.T) {
+	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	work := func(path string) domain.Candidate {
+		return domain.Candidate{
+			Path: path, Size: 100, LastUsed: used,
+			Rule: domain.Rule{
+				Kind:   domain.Worktree,
+				Reason: "Nothing in it is uncommitted or untracked, and its commits are on a branch or a remote.",
+				Where:  domain.LinkedWorktree{},
+			},
+		}
+	}
+	project := candidate("/repos/app", "/repos/app/node_modules", domain.Dependencies, "It comes back.", 200, used, true, false)
+	cache := candidate("", "/home/ada/.npm/_cacache", domain.Cache, "A later install fetches it.", 400, used, true, true)
+	screen := tui.New(scan.Result{Candidates: []domain.Candidate{
+		work("/repos/one/kept"),
+		project,
+		work("/repos/two/kept"),
+		cache,
+		work("/repos/one/also"),
+	}})
+
+	text := screen.Text()
+	if strings.Count(text, "(no Project)\n") != 1 {
+		t.Fatalf("(no Project) is not one heading in\n%s", text)
+	}
+	if strings.Count(text, "/repos/app\n") != 1 || strings.Count(text, "Shared caches\n") != 1 {
+		t.Fatalf("a Project or Shared caches is not one heading in\n%s", text)
+	}
+	none := strings.Index(text, "(no Project)\n")
+	app := strings.Index(text, "/repos/app\n")
+	shared := strings.Index(text, "Shared caches\n")
+	if none < 0 || app < none || shared < app {
+		t.Fatalf("groups are out of order in\n%s", text)
+	}
+	section := text[none:app]
+	for _, path := range []string{"/repos/one/kept", "/repos/two/kept", "/repos/one/also"} {
+		if !strings.Contains(section, path) {
+			t.Errorf("%s is not under (no Project)\n%s", path, section)
+		}
+	}
+	if strings.Contains(section, "node_modules") || strings.Contains(section, "_cacache") {
+		t.Errorf("another Candidate is under (no Project)\n%s", section)
+	}
+}
+
 func TestCtrlCQuitsWithoutChangingThePick(t *testing.T) {
 	screen := tui.New(scan.Result{
 		Candidates: []domain.Candidate{candidate("/app", "/app/node_modules", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},
