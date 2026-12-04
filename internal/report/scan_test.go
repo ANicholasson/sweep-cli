@@ -131,6 +131,51 @@ func TestTheTableGroupsCandidatesByProject(t *testing.T) {
 	}
 }
 
+func TestTheTablePutsWorktreesUnderOneHeading(t *testing.T) {
+	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	worktree := domain.Rule{
+		Kind:   domain.Worktree,
+		Reason: "Nothing in it is uncommitted or untracked, and its commits are on a branch or a remote.",
+		Where:  domain.LinkedWorktree{},
+	}
+	project := domain.Rule{Kind: domain.Dependencies, Reason: "It comes back.", Where: domain.InProject{Manifest: "package.json", Candidate: "node_modules"}}
+	cache := domain.Rule{Kind: domain.Cache, Reason: "A later install fetches it.", Where: domain.InSharedCache{Linux: ".npm/_cacache"}}
+	result := scan.Result{Candidates: []domain.Candidate{
+		{Path: "/repos/one/kept", Size: 100, LastUsed: used, Rule: worktree},
+		{Path: "/repos/app/node_modules", Size: 200, Project: "/repos/app", LastUsed: used, Rule: project},
+		{Path: "/repos/two/kept", Size: 300, LastUsed: used, Rule: worktree},
+		{Path: "/home/ada/.npm/_cacache", Size: 400, LastUsed: used, Rule: cache},
+		{Path: "/repos/one/also", Size: 500, LastUsed: used, Rule: worktree},
+	}}
+
+	var out strings.Builder
+	if err := report.Scan(&out, result, report.Table); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if strings.Count(text, "\n(no Project)\n") != 1 {
+		t.Fatalf("(no Project) is not one heading in\n%s", text)
+	}
+	if strings.Count(text, "\n/repos/app\n") != 1 || strings.Count(text, "\nShared caches\n") != 1 {
+		t.Fatalf("a Project or Shared caches is not one heading in\n%s", text)
+	}
+	none := strings.Index(text, "\n(no Project)\n")
+	app := strings.Index(text, "\n/repos/app\n")
+	shared := strings.Index(text, "\nShared caches\n")
+	if none < 0 || app < none || shared < app {
+		t.Fatalf("groups are out of order in\n%s", text)
+	}
+	section := text[none:app]
+	for _, path := range []string{"/repos/one/kept", "/repos/two/kept", "/repos/one/also"} {
+		if !strings.Contains(section, path) {
+			t.Errorf("%s is not under (no Project)\n%s", path, section)
+		}
+	}
+	if strings.Contains(section, "node_modules") || strings.Contains(section, "_cacache") {
+		t.Errorf("another Candidate is under (no Project)\n%s", section)
+	}
+}
+
 func TestJSONCarriesTheProjectLastUsedAndStale(t *testing.T) {
 	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("CET", 3600))
 	result := scan.Result{Candidates: []domain.Candidate{{
