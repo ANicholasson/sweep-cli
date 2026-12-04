@@ -189,6 +189,7 @@ var key = answerKey{
 		{Path: "projects/tracked-app/untracked-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/rust-app/target", Kind: domain.BuildOutput.String()},
 		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
+		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
 	},
 	Traps: []trap{
@@ -480,6 +481,7 @@ func gitEnv() []string {
 func addWorktrees(repo string) error {
 	adds := [][]string{
 		{"worktree", "add", "-q", "--no-checkout", "-b", "kept", "kept", "HEAD"},
+		{"worktree", "add", "-q", "--no-checkout", "-b", "spare", "spare", "HEAD"},
 		{"worktree", "add", "-q", "-b", "dirty", "dirty", "HEAD"},
 		{"worktree", "add", "-q", "-b", "loose", "loose", "HEAD"},
 		{"worktree", "add", "-q", "--detach", "lost", "HEAD"},
@@ -489,21 +491,23 @@ func addWorktrees(repo string) error {
 			return err
 		}
 	}
-	for _, name := range []string{"kept", "dirty", "loose", "lost"} {
+	for _, name := range []string{"kept", "spare", "dirty", "loose", "lost"} {
 		if err := relink(repo, name); err != nil {
 			return err
 		}
 	}
-	kept := filepath.Join(repo, "kept")
-	note := filepath.Join(kept, "note.txt")
-	if err := os.WriteFile(note, []byte("note\n"), 0o644); err != nil {
-		return err
-	}
-	if err := os.Link(note, filepath.Join(kept, "note-again.txt")); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(kept, "src.txt"), []byte("fn main() {}\n"), 0o644); err != nil {
-		return err
+	for _, name := range []string{"kept", "spare"} {
+		dir := filepath.Join(repo, name)
+		note := filepath.Join(dir, "note.txt")
+		if err := os.WriteFile(note, []byte("note\n"), 0o644); err != nil {
+			return err
+		}
+		if err := os.Link(note, filepath.Join(dir, "note-again.txt")); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src.txt"), []byte("fn main() {}\n"), 0o644); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(repo, "dirty", "note.txt"), []byte("changed\n"), 0o644); err != nil {
 		return err
@@ -521,7 +525,7 @@ func addWorktrees(repo string) error {
 	if _, err := git(lost, "commit", "-q", "-m", "Only here"); err != nil {
 		return err
 	}
-	for _, name := range []string{"kept", "dirty", "loose", "lost"} {
+	for _, name := range []string{"kept", "spare", "dirty", "loose", "lost"} {
 		if _, err := git(filepath.Join(repo, name), "read-tree", "HEAD"); err != nil {
 			return err
 		}
@@ -550,29 +554,10 @@ func relink(repo, name string) error {
 }
 
 func checkWorktrees(repo string) error {
-	kept := filepath.Join(repo, "kept")
-	a, err := os.Stat(filepath.Join(kept, "note.txt"))
-	if err != nil {
-		return err
-	}
-	b, err := os.Stat(filepath.Join(kept, "note-again.txt"))
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(a, b) {
-		return fmt.Errorf("kept holds two copies of note.txt, so its Size would count the file twice")
-	}
-	if err := gitQuiet(kept, "diff-index", "--cached", "--quiet", "HEAD"); err != nil {
-		return fmt.Errorf("kept has a staged change: %w", err)
-	}
-	if err := gitQuiet(kept, "diff-files", "--numstat"); err != nil {
-		return fmt.Errorf("kept has an uncommitted change: %w", err)
-	}
-	if err := gitQuiet(kept, "ls-files", "-z", "--others", "--exclude-standard"); err != nil {
-		return fmt.Errorf("kept has an untracked file: %w", err)
-	}
-	if _, code, err := gitOut(kept, "symbolic-ref", "-q", "HEAD"); err != nil || code != 0 {
-		return fmt.Errorf("kept is not on a branch: %v", err)
+	for _, name := range []string{"kept", "spare"} {
+		if err := checkReclaimable(repo, name); err != nil {
+			return err
+		}
 	}
 	dirty := filepath.Join(repo, "dirty")
 	out, code, err := gitOut(dirty, "diff-files", "--numstat")
@@ -605,6 +590,34 @@ func checkWorktrees(repo string) error {
 	}
 	if filepath.Clean(strings.TrimSpace(string(gitDir))) != filepath.Clean(strings.TrimSpace(string(common))) {
 		return fmt.Errorf("the main worktree looks linked")
+	}
+	return nil
+}
+
+func checkReclaimable(repo, name string) error {
+	dir := filepath.Join(repo, name)
+	a, err := os.Stat(filepath.Join(dir, "note.txt"))
+	if err != nil {
+		return err
+	}
+	b, err := os.Stat(filepath.Join(dir, "note-again.txt"))
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(a, b) {
+		return fmt.Errorf("%s holds two copies of note.txt, so its Size would count the file twice", name)
+	}
+	if err := gitQuiet(dir, "diff-index", "--cached", "--quiet", "HEAD"); err != nil {
+		return fmt.Errorf("%s has a staged change: %w", name, err)
+	}
+	if err := gitQuiet(dir, "diff-files", "--numstat"); err != nil {
+		return fmt.Errorf("%s has an uncommitted change: %w", name, err)
+	}
+	if err := gitQuiet(dir, "ls-files", "-z", "--others", "--exclude-standard"); err != nil {
+		return fmt.Errorf("%s has an untracked file: %w", name, err)
+	}
+	if _, code, err := gitOut(dir, "symbolic-ref", "-q", "HEAD"); err != nil || code != 0 {
+		return fmt.Errorf("%s is not on a branch: %v", name, err)
 	}
 	return nil
 }

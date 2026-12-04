@@ -349,6 +349,29 @@ func TestScanOfTheFixture(t *testing.T) {
 		if !stale || !recent {
 			t.Errorf("stale-app Stale = %v, recent-app not Stale = %v, want the Fixture's pair", stale, recent)
 		}
+		var trees []string
+		for _, c := range out.Candidates {
+			if c.Kind == domain.Worktree.String() {
+				trees = append(trees, c.Path)
+			}
+		}
+		if len(trees) != 2 {
+			t.Fatalf("the Fixture lists %d Worktrees, want kept and spare", len(trees))
+		}
+		if strings.Count(table.stdout, "\n(no Project)\n") != 1 {
+			t.Fatalf("(no Project) is not one heading in\n%s", table.stdout)
+		}
+		none := strings.Index(table.stdout, "\n(no Project)\n")
+		shared := strings.Index(table.stdout, "\nShared caches\n")
+		if none < 0 || shared < none {
+			t.Fatalf("groups are out of order in\n%s", table.stdout)
+		}
+		section := table.stdout[none:shared]
+		for _, path := range trees {
+			if !strings.Contains(section, path) {
+				t.Errorf("%s is not under the one (no Project) heading\n%s", path, section)
+			}
+		}
 	})
 
 	t.Run("a Scan that finds nothing writes empty lists, not null", func(t *testing.T) {
