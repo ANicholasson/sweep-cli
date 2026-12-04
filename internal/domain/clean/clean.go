@@ -156,9 +156,6 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 	return out
 }
 
-// reach walks from the shallowest Root that contains candidate, one
-// component at a time. It lists only a directory it has already seen is
-// not a Link, and it takes the next path from that listing.
 // gitKeeps reports whether the Git rule keeps path. A linked worktree is
 // kept unless it can still be reclaimed, even when it holds no tracked
 // file of its own. Any other path is kept when it holds a file git tracks
@@ -170,6 +167,9 @@ func gitKeeps(git safety.Git, path string) bool {
 	return safety.Keeps(git, path)
 }
 
+// reach walks from the shallowest Root that contains candidate, one
+// component at a time. It lists only a directory it has already seen is
+// not a Link, and it takes the next path from that listing.
 func reach(files scan.Files, roots []domain.Root, candidate string) (domain.Root, reached) {
 	root, ok := shallowest(roots, candidate)
 	if !ok {
