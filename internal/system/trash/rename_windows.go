@@ -23,6 +23,7 @@ const (
 	standardRightsRead  = 0x00020000
 
 	fileOpen                = 1
+	fileCreate              = 2
 	fileDirectoryFile       = 0x00000001
 	fileSynchronousNonalert = 0x00000020
 	fileOpenForBackup       = 0x00004000
@@ -290,6 +291,50 @@ func openRelative(parent syscall.Handle, name string, access, options uint32) (s
 		return 0, ntErrno(status)
 	}
 	return h, nil
+}
+
+func mkdirRelative(parent syscall.Handle, name string) error {
+	chars, err := syscall.UTF16FromString(name)
+	if err != nil {
+		return err
+	}
+	if len(chars) < 2 || len(chars)*2 > 0xffff {
+		return errors.New("a component has no usable name")
+	}
+	us := ntUnicodeString{
+		Length:        uint16((len(chars) - 1) * 2),
+		MaximumLength: uint16(len(chars) * 2),
+		Buffer:        &chars[0],
+	}
+	oa := objectAttributes{
+		RootDirectory: parent,
+		ObjectName:    &us,
+		Attributes:    objCaseInsensitive,
+	}
+	oa.Length = uint32(unsafe.Sizeof(oa))
+	var iosb ioStatusBlock
+	var h syscall.Handle
+	status, _, _ := ntCreateFile.Call(
+		uintptr(unsafe.Pointer(&h)),
+		uintptr(fileReadAttributes|synchronize),
+		uintptr(unsafe.Pointer(&oa)),
+		uintptr(unsafe.Pointer(&iosb)),
+		0,
+		uintptr(syscall.FILE_ATTRIBUTE_NORMAL),
+		uintptr(shareAll),
+		fileCreate,
+		uintptr(dirOptions),
+		0,
+		0,
+	)
+	runtime.KeepAlive(chars)
+	runtime.KeepAlive(&us)
+	runtime.KeepAlive(&oa)
+	runtime.KeepAlive(&iosb)
+	if status != 0 {
+		return ntErrno(status)
+	}
+	return syscall.CloseHandle(h)
 }
 
 func ntErrno(status uintptr) error {

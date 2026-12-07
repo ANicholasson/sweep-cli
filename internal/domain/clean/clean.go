@@ -28,8 +28,10 @@ import (
 // MoveBack renames held to path and does not replace a path that is already
 // there. On error, held stays inside root. MoveAs moves the tree at held
 // into the trash and records path as where it came from. MoveAs never
-// deletes. On error, held is unchanged. Release removes path when it is an
-// empty directory left after the tree inside it was taken.
+// deletes. On error, held is unchanged. Release removes path when it is
+// still the empty directory id names. A missing path, a Link, a different
+// file, and a directory that holds a name are left alone. Release does not
+// follow a Link, and it does not touch a path outside root.
 type Trash interface {
 	Move(root, path string) error
 	Restore(root, path string) error
@@ -37,7 +39,7 @@ type Trash interface {
 	RenameAside(root, path string) (string, error)
 	MoveBack(root, held, path string) error
 	MoveAs(root, held, path string) error
-	Release(root, path string) error
+	Release(root, path string, id scan.FileID) error
 }
 
 type Removal uint8
@@ -153,12 +155,17 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Git})
 			continue
 		}
+		before, err := files.Space(c.Path)
+		if err != nil {
+			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
+			continue
+		}
 		held, err := bin.RenameAside(string(root), c.Path)
 		if err != nil {
 			out.Failed = append(out.Failed, Failure{Item: item, Err: err})
 			continue
 		}
-		same, err := plan.MatchTree(files, c.Path, held, c.Fingerprint)
+		same, err := plan.MatchTree(files, c.Path, held, before.Bytes, c.Fingerprint)
 		if err != nil || !same {
 			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
 				out.Failed = append(out.Failed, Failure{Item: item, Err: backErr})
@@ -179,9 +186,11 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			out.Failed = append(out.Failed, Failure{Item: item, Err: err})
 			continue
 		}
-		if relErr := bin.Release(string(root), c.Path); relErr != nil {
-			out.Failed = append(out.Failed, Failure{Item: item, Err: relErr})
-			continue
+		if space, spaceErr := files.Space(c.Path); spaceErr == nil && space.File == c.Fingerprint.ID {
+			if relErr := bin.Release(string(root), c.Path, c.Fingerprint.ID); relErr != nil {
+				out.Failed = append(out.Failed, Failure{Item: item, Err: relErr})
+				continue
+			}
 		}
 		if removal == ToDelete {
 			out.Deleted = append(out.Deleted, item)

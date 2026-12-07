@@ -99,6 +99,9 @@ func (t *Trash) renameInside(p string) (string, error) {
 		space:    scan.Space{Bytes: n.space.Bytes, File: scan.FileID{Volume: n.space.File.Volume, File: n.space.File.File + 100000}},
 		modified: n.modified,
 	}
+	// Adding the aside name grows the directory's allocation, and moving
+	// the other names out does not shrink it.
+	n.space.Bytes += DirSpace
 	n.inside = append(n.inside, name)
 	slices.Sort(n.inside)
 	children := append([]string{}, n.inside...)
@@ -144,9 +147,9 @@ func (t *Trash) restoreInside(held, p string) error {
 	return nil
 }
 
-func (t *Trash) Release(_, p string) error {
+func (t *Trash) Release(_, p string, id scan.FileID) error {
 	n := t.Files.nodes[p]
-	if n == nil || n.is != scan.Dir || len(n.inside) != 0 {
+	if n == nil || n.is != scan.Dir || len(n.inside) != 0 || n.space.File != id {
 		return nil
 	}
 	parent := t.Files.nodes[path.Dir(p)]

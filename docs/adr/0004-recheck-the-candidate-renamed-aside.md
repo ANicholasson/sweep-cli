@@ -16,6 +16,6 @@ Clean renames the Candidate aside inside its Root, re-checks that moved tree, an
 ## Consequences
 
 - The removal acts on the tree that was re-checked, not on whatever is at the original path when the removal runs.
-- A change to the original path after the rename stays there. Moving the Candidate back puts that tree at its path again, and nothing inside it was removed.
+- A change to the original path after the rename stays there. Moving the Candidate back puts that tree at its path again, and nothing inside it was removed. The empty directory left when a Candidate is its own Root is removed only when it is still that same directory. A directory or a Link put at the original path stays, and a Link is not followed. The size compared for that Candidate uses the allocation of its directory from before the rename.
 - A handle already open inside the Candidate is not covered. A write through that handle after the re-check can still be trashed or deleted.
 - Clean does this for Trash and for Delete.

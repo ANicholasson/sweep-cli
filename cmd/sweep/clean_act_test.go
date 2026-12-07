@@ -54,7 +54,13 @@ func TestCleanOfASharedCacheRenamesItInsideItsRoot(t *testing.T) {
 			t.Errorf("aside name %s is outside the Root", e.Name())
 		}
 	}
-	landed := trashedCopy(t, b.data, cache)
+	// On macOS the trash follows HOME. This test points HOME at the Fixture
+	// home, because that is where the Shared cache lives.
+	trashAt := b.data
+	if runtime.GOOS == "darwin" {
+		trashAt = b.home
+	}
+	landed := trashedCopy(t, trashAt, cache)
 	gotNote, err := os.ReadFile(filepath.Join(landed, "index-v5", "a"))
 	if err != nil || string(gotNote) != string(before) {
 		t.Errorf("the trashed cache is %q, %v", gotNote, err)

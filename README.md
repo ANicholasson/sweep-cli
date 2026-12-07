@@ -185,7 +185,8 @@ re-checks the Fingerprint of that moved tree. A Candidate that fails the
 Git rule or the Root rule is a Skip, and nothing inside it is touched. A
 Fingerprint that does not match moves the Candidate back, and nothing
 inside it is removed. A change to the original path after the rename is
-not a change to the moved tree. The Root rule
+not a change to the moved tree. A directory or a Link put at that path
+stays, and a Link is not followed. The Root rule
 reaches the Candidate from a Root one component at a time and does not
 follow a Link, so a directory above the Candidate that was swapped for a
 Link is a Skip. A Candidate that holds a directory sweep cannot read is a
