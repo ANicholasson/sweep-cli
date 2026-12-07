@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Open is the trash in $XDG_DATA_HOME/Trash, or in
@@ -36,6 +38,10 @@ func itemDirs(trash string) (string, string) {
 
 func renameAt(olddirfd int, oldpath string, newdirfd int, newpath string) error {
 	return syscall.Renameat(olddirfd, oldpath, newdirfd, newpath)
+}
+
+func renameExclusive(olddirfd int, oldpath string, newdirfd int, newpath string) error {
+	return unix.Renameat2(olddirfd, oldpath, newdirfd, newpath, unix.RENAME_NOREPLACE)
 }
 
 func openAt(dirfd int, path string, flags int, mode uint32) (int, error) {

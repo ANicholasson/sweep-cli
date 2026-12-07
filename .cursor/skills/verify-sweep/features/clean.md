@@ -1,6 +1,6 @@
 # Clean carries out a Plan
 
-`sweep clean --plan <file>` moves exactly the Candidates in that Plan to the trash. Immediately before each one it re-checks the Git rule, the Root rule and the Fingerprint rule. A Candidate that fails one is a Skip, and nothing inside it is touched. A Candidate the trash cannot take stays in place. The summary says the moved space was moved to trash. On Windows the trash is the Recycle Bin, unless `XDG_DATA_HOME` names a directory, in which case that directory is used.
+`sweep clean --plan <file>` moves exactly the Candidates in that Plan to the trash. It re-checks the Git rule and the Root rule, renames the Candidate aside in its parent directory, and re-checks the Fingerprint of that moved tree. A Git or Root failure is a Skip, and nothing inside it is touched. A Fingerprint mismatch moves the Candidate back, and nothing inside it is removed. A Candidate the trash cannot take stays in place. The summary says the moved space was moved to trash. On Windows the trash is the Recycle Bin, unless `XDG_DATA_HOME` names a directory, in which case that directory is used.
 
 ## Sub-features
 

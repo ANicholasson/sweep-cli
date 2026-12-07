@@ -22,3 +22,9 @@ func (Mover) Move(string, string) error { return ErrUnavailable }
 func (Mover) Restore(string, string) error { return ErrUnavailable }
 
 func (Mover) Delete(string, string) error { return ErrUnavailable }
+
+func (Mover) RenameAside(string, string) (string, error) { return "", ErrUnavailable }
+
+func (Mover) MoveBack(string, string, string) error { return ErrUnavailable }
+
+func (Mover) MoveAs(string, string, string) error { return ErrUnavailable }

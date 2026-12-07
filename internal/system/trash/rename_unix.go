@@ -10,6 +10,23 @@ import (
 	"syscall"
 )
 
+func renameNoReplace(oldpath, oldRoot, newpath, newRoot string) error {
+	oldfd, err := openParent(oldpath, oldRoot, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(oldfd) }()
+	newfd, err := openParent(newpath, newRoot, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(newfd) }()
+	if err := renameExclusive(oldfd, filepath.Base(oldpath), newfd, filepath.Base(newpath)); err != nil {
+		return &os.PathError{Op: "move", Path: oldpath, Err: err}
+	}
+	return nil
+}
+
 func renameBetween(oldpath, oldRoot string, followOld bool, newpath, newRoot string, followNew bool) error {
 	oldfd, err := openParent(oldpath, oldRoot, followOld)
 	if err != nil {

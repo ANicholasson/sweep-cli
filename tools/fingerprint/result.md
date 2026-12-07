@@ -6,9 +6,9 @@ The model is one Candidate. A Clean judges each Candidate on its own. The other 
 
 Re-run `go run ./tools/fingerprint` when the clean feature changes.
 
-## Real design
+## Two-step model
 
-The real design does not hold. The re-check and the removal are two steps. The other actor changes the Candidate between those steps. Trash or Delete still happens.
+The model of a re-check and a removal as two steps does not hold. The other actor changes the Candidate between those steps. Trash or Delete still happens. Clean does not do this.
 
 `go run ./tools/fingerprint` prints this and exits 1.
 
@@ -36,7 +36,7 @@ Rename the Candidate aside inside its Root. Re-check that moved tree. Then remov
 
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 
-The fix is not applied to Clean. The change to Clean is still to do, in issue #66. The decision is recorded in [docs/adr/0004-recheck-the-candidate-renamed-aside.md](../../docs/adr/0004-recheck-the-candidate-renamed-aside.md).
+Clean renames the Candidate aside in its parent directory, re-checks that moved tree, and then trashes or deletes it or moves it back. A handle already open inside the Candidate is still open. The decision is recorded in [docs/adr/0004-recheck-the-candidate-renamed-aside.md](../../docs/adr/0004-recheck-the-candidate-renamed-aside.md).
 
 `go run ./tools/fingerprint -fixed` prints this and exits 0.
 
