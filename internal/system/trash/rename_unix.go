@@ -94,8 +94,12 @@ func openForDelete(dir, root string) (int, error) {
 func openFrom(dir, root string, step func(int, string) (int, error)) (int, error) {
 	dir = filepath.Clean(dir)
 	root = filepath.Clean(root)
+	// A directory outside the Root is opened by its spelling. A Link above
+	// its last component is followed, and a Link at the last component is
+	// refused. A component-by-component walk would refuse a Link the path
+	// was spelled through, such as the one above a temporary directory.
 	if root == "" || !contains(root, dir) {
-		return openDirNoFollow(dir)
+		return openFinalNoFollow(dir)
 	}
 	fd, err := openFinalNoFollow(root)
 	if err != nil {
@@ -104,7 +108,7 @@ func openFrom(dir, root string, step func(int, string) (int, error)) (int, error
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		_ = syscall.Close(fd)
-		return openDirNoFollow(dir)
+		return openFinalNoFollow(dir)
 	}
 	if rel == "." {
 		return fd, nil
@@ -160,30 +164,6 @@ func openDirFollow(path string) (int, error) {
 	if cerr != nil {
 		_ = syscall.Close(fd)
 		return -1, cerr
-	}
-	return fd, nil
-}
-
-func openDirNoFollow(path string) (int, error) {
-	path = filepath.Clean(path)
-	fd, err := syscall.Open("/", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	if path == "/" {
-		return fd, nil
-	}
-	if !strings.HasPrefix(path, "/") {
-		_ = syscall.Close(fd)
-		return -1, &os.PathError{Op: "open", Path: path, Err: errors.New("not absolute")}
-	}
-	for _, name := range strings.Split(path[1:], "/") {
-		next, err := openAt(fd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
-		_ = syscall.Close(fd)
-		if err != nil {
-			return -1, &os.PathError{Op: "open", Path: path, Err: err}
-		}
-		fd = next
 	}
 	return fd, nil
 }
