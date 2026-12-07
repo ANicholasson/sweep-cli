@@ -36,7 +36,7 @@ Rename the Candidate aside inside its Root. Re-check that moved tree. Then remov
 
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 
-Clean renames the Candidate aside in its parent directory, re-checks that moved tree, and then trashes or deletes it or moves it back. A handle already open inside the Candidate is still open. The decision is recorded in [docs/adr/0004-recheck-the-candidate-renamed-aside.md](../../docs/adr/0004-recheck-the-candidate-renamed-aside.md).
+Clean renames the Candidate aside inside its Root, re-checks that moved tree, and then trashes or deletes it or moves it back. A Candidate that is its own Root is renamed to a name inside that Root. A handle already open inside the Candidate is still open. The decision is recorded in [docs/adr/0004-recheck-the-candidate-renamed-aside.md](../../docs/adr/0004-recheck-the-candidate-renamed-aside.md).
 
 `go run ./tools/fingerprint -fixed` prints this and exits 0.
 

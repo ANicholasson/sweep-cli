@@ -28,3 +28,5 @@ func (Mover) RenameAside(string, string) (string, error) { return "", ErrUnavail
 func (Mover) MoveBack(string, string, string) error { return ErrUnavailable }
 
 func (Mover) MoveAs(string, string, string) error { return ErrUnavailable }
+
+func (Mover) Release(string, string) error { return ErrUnavailable }

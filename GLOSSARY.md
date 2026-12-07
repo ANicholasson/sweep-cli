@@ -108,14 +108,14 @@ A file git tracks is left in place, except inside a Worktree Candidate that a Cl
 sweep never follows a Link out of a Root and never touches a path outside the Roots.
 
 **Fingerprint rule**:
-A Candidate whose Fingerprint no longer matches the Plan is a Skip. A Clean renames the Candidate aside in its parent directory and compares that moved tree. A mismatch moves the Candidate back. A change to the original path after the rename is not a change to the moved tree.
+A Candidate whose Fingerprint no longer matches the Plan is a Skip. A Clean renames the Candidate aside inside its Root and compares that moved tree. A Candidate that is its own Root is renamed to a name inside that Root. A mismatch moves the Candidate back. A change to the original path after the rename is not a change to the moved tree.
 
 **Plan**:
 The exact list of Candidates one Clean will act on, written before anything is touched.
 _Avoid_: manifest, selection, queue
 
 **Fingerprint**:
-What sweep recorded about a Candidate when the Plan was written. A Clean renames the Candidate aside in its parent directory and compares that moved tree with it, just before the tree is trashed or deleted. It is the file identity of the Candidate path, the number of directory entries inside it, its Size and its newest modification. A Link counts as one entry and is not followed.
+What sweep recorded about a Candidate when the Plan was written. A Clean renames the Candidate aside inside its Root and compares that moved tree with it, just before the tree is trashed or deleted. A Candidate that is its own Root is renamed to a name inside that Root. It is the file identity of the Candidate path, the number of directory entries inside it, its Size and its newest modification. A Link counts as one entry and is not followed.
 _Avoid_: snapshot, checksum, hash
 
 **Skip**:

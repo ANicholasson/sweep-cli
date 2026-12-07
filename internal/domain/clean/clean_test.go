@@ -1,6 +1,7 @@
 package clean_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,85 @@ func containsName(names []string, name string) bool {
 		}
 	}
 	return false
+}
+
+func TestACandidateThatIsItsRootStaysInside(t *testing.T) {
+	for _, how := range []clean.Removal{clean.ToTrash, clean.ToDelete} {
+		t.Run(howName(how), func(t *testing.T) {
+			files, root, built := rootCandidate(t)
+			bin := sweeptest.NewTrash(files)
+
+			got := clean.Run(files, sweeptest.Git{}, bin, built, how)
+
+			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
+				t.Fatalf("failed %+v skipped %+v", got.Failed, got.Skipped)
+			}
+			if _, err := files.List(root); err == nil {
+				t.Fatal("the Root is still listed")
+			}
+			parent, err := files.List(sweeptest.Top)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range parent {
+				if strings.Contains(e.Name, ".aside.") {
+					t.Errorf("aside name %s is outside the Root", e.Name)
+				}
+			}
+			if how == clean.ToDelete {
+				if len(bin.Moved) != 0 {
+					t.Fatalf("a Delete was recorded as trash: %v", bin.Moved)
+				}
+				return
+			}
+			if err := bin.Restore("", root); err != nil {
+				t.Fatal(err)
+			}
+			if !containsName(namesIn(t, files, root), "keep.txt") {
+				t.Fatal("restore did not put the tree back")
+			}
+		})
+	}
+}
+
+func TestARootCandidateStaysInsideWhenTheRemovalFails(t *testing.T) {
+	files, root, built := rootCandidate(t)
+	bin := sweeptest.NewTrash(files)
+	got := clean.Run(files, sweeptest.Git{}, failRemoval{Trash: bin}, built, clean.ToTrash)
+	if len(got.Failed) != 1 || len(got.Trashed) != 0 {
+		t.Fatalf("failed %+v trashed %+v", got.Failed, got.Trashed)
+	}
+	names := namesIn(t, files, root)
+	if len(names) != 1 || !strings.Contains(names[0], ".aside.") {
+		t.Fatalf("the Root holds %v, want the tree inside it", names)
+	}
+	if !containsName(namesIn(t, files, root+"/"+names[0]), "keep.txt") {
+		t.Fatal("the file is not inside the Root")
+	}
+}
+
+type failRemoval struct {
+	*sweeptest.Trash
+}
+
+func (failRemoval) MoveAs(string, string, string) error { return errors.New("trash failed") }
+
+func (failRemoval) MoveBack(string, string, string) error { return errors.New("back failed") }
+
+func rootCandidate(t *testing.T) (*sweeptest.Files, string, plan.Plan) {
+	t.Helper()
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"cache/keep.txt": sweeptest.File{Bytes: 20},
+	})
+	root := sweeptest.Top + "/cache"
+	fp, err := plan.FingerprintOf(files, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files, root, plan.Plan{
+		Roots:  []domain.Root{domain.Root(root)},
+		Picked: []plan.Picked{{Path: root, Fingerprint: fp}},
+	}
 }
 
 func planned(t *testing.T) (*sweeptest.Files, plan.Plan) {

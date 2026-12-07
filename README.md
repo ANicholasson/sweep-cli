@@ -180,7 +180,7 @@ A usage error writes no Plan.
 
 `sweep clean --plan file` carries out exactly the Plan in that file.
 Immediately before it takes a Candidate it re-checks the Git rule and the
-Root rule, renames the Candidate aside in its parent directory, and
+Root rule, renames the Candidate aside inside its Root, and
 re-checks the Fingerprint of that moved tree. A Candidate that fails the
 Git rule or the Root rule is a Skip, and nothing inside it is touched. A
 Fingerprint that does not match moves the Candidate back, and nothing

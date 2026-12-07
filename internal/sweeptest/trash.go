@@ -56,24 +56,65 @@ func (t *Trash) Delete(_, p string) error {
 	return err
 }
 
-func (t *Trash) RenameAside(_, p string) (string, error) {
+func (t *Trash) RenameAside(root, p string) (string, error) {
 	parent := path.Dir(p)
-	if t.Files.nodes[parent] == nil || t.Files.nodes[p] == nil {
+	if p != root && (parent == root || strings.HasPrefix(parent, root+"/")) {
+		if t.Files.nodes[parent] == nil || t.Files.nodes[p] == nil {
+			return "", &fs.PathError{Op: "move", Path: p, Err: fs.ErrNotExist}
+		}
+		base := path.Base(p)
+		for n := 1; n < 100000; n++ {
+			dest := parent + "/" + fmt.Sprintf(".%s.aside.%d", base, n)
+			if _, ok := t.Files.nodes[dest]; ok {
+				continue
+			}
+			t.rekey(p, dest)
+			return dest, nil
+		}
+		return "", errors.New("no free name")
+	}
+	return t.renameInside(p)
+}
+
+func (t *Trash) renameInside(p string) (string, error) {
+	n := t.Files.nodes[p]
+	if n == nil || n.is != scan.Dir {
 		return "", &fs.PathError{Op: "move", Path: p, Err: fs.ErrNotExist}
 	}
 	base := path.Base(p)
-	for n := 1; n < 100000; n++ {
-		dest := parent + "/" + fmt.Sprintf(".%s.aside.%d", base, n)
-		if _, ok := t.Files.nodes[dest]; ok {
+	var dest, name string
+	for i := 1; i < 100000; i++ {
+		name = fmt.Sprintf(".%s.aside.%d", base, i)
+		dest = p + "/" + name
+		if _, ok := t.Files.nodes[dest]; !ok {
+			break
+		}
+		dest = ""
+	}
+	if dest == "" {
+		return "", errors.New("no free name")
+	}
+	t.Files.nodes[dest] = &fakeNode{
+		is:       scan.Dir,
+		space:    scan.Space{Bytes: n.space.Bytes, File: scan.FileID{Volume: n.space.File.Volume, File: n.space.File.File + 100000}},
+		modified: n.modified,
+	}
+	n.inside = append(n.inside, name)
+	slices.Sort(n.inside)
+	children := append([]string{}, n.inside...)
+	for _, child := range children {
+		if child == name {
 			continue
 		}
-		t.rekey(p, dest)
-		return dest, nil
+		t.rekey(p+"/"+child, dest+"/"+child)
 	}
-	return "", errors.New("no free name")
+	return dest, nil
 }
 
 func (t *Trash) MoveBack(_, held, p string) error {
+	if strings.HasPrefix(held, p+"/") {
+		return t.restoreInside(held, p)
+	}
 	if _, ok := t.Files.nodes[p]; ok {
 		return &fs.PathError{Op: "move", Path: held, Err: fs.ErrExist}
 	}
@@ -81,6 +122,42 @@ func (t *Trash) MoveBack(_, held, p string) error {
 		return &fs.PathError{Op: "move", Path: held, Err: fs.ErrNotExist}
 	}
 	t.rekey(held, p)
+	return nil
+}
+
+func (t *Trash) restoreInside(held, p string) error {
+	n := t.Files.nodes[held]
+	if n == nil {
+		return &fs.PathError{Op: "move", Path: held, Err: fs.ErrNotExist}
+	}
+	children := append([]string{}, n.inside...)
+	for _, child := range children {
+		t.rekey(held+"/"+child, p+"/"+child)
+	}
+	parent := t.Files.nodes[p]
+	name := path.Base(held)
+	i := slices.Index(parent.inside, name)
+	if i >= 0 {
+		parent.inside = slices.Delete(parent.inside, i, i+1)
+	}
+	delete(t.Files.nodes, held)
+	return nil
+}
+
+func (t *Trash) Release(_, p string) error {
+	n := t.Files.nodes[p]
+	if n == nil || n.is != scan.Dir || len(n.inside) != 0 {
+		return nil
+	}
+	parent := t.Files.nodes[path.Dir(p)]
+	if parent != nil {
+		name := path.Base(p)
+		i := slices.Index(parent.inside, name)
+		if i >= 0 {
+			parent.inside = slices.Delete(parent.inside, i, i+1)
+		}
+	}
+	delete(t.Files.nodes, p)
 	return nil
 }
 

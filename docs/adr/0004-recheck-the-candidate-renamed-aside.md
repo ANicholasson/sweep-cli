@@ -6,7 +6,7 @@ The chosen fix renames the Candidate aside inside its Root, re-checks that moved
 
 A handle already open inside the Candidate can still change the moved tree after the re-check. The rename does not close that handle. That is left open.
 
-Clean renames the Candidate aside in its parent directory, re-checks that moved tree, and then trashes or deletes it or moves it back.
+Clean renames the Candidate aside inside its Root, re-checks that moved tree, and then trashes or deletes it or moves it back. A Candidate that is its own Root is renamed to a name inside that Root.
 
 ## Considered Options
 

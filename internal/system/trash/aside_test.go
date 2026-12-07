@@ -5,8 +5,51 @@ package trash
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestRenameAsideOfTheRootStaysInside(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "_cacache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := In(filepath.Join(dir, "Trash")).RenameAside(cache, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(held, cache+string(filepath.Separator)) {
+		t.Fatalf("renamed to %s, which is outside %s", held, cache)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".aside.") {
+			t.Errorf("aside name %s is outside the Root", e.Name())
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(held, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Errorf("the renamed tree is %q, %v", got, err)
+	}
+	if err := In(filepath.Join(dir, "Trash")).MoveBack(cache, held, cache); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(filepath.Join(cache, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Errorf("moved back is %q, %v", got, err)
+	}
+	if _, err := os.Lstat(held); !os.IsNotExist(err) {
+		t.Fatalf("the inside name is still there: %v", err)
+	}
+}
 
 func TestRenameAsideDoesNotReplaceAnExistingName(t *testing.T) {
 	dir := t.TempDir()
