@@ -719,16 +719,16 @@ func groups(candidates []domain.Candidate) []group {
 			out[shared].candidates = append(out[shared].candidates, c)
 			continue
 		}
-		if c.Project == "" {
-			out = append(out, group{heading: "(no Project)", candidates: []domain.Candidate{c}})
-			continue
+		heading := c.Project
+		if heading == "" {
+			heading = "(no Project)"
 		}
 		if i, ok := index[c.Project]; ok {
 			out[i].candidates = append(out[i].candidates, c)
 			continue
 		}
 		index[c.Project] = len(out)
-		out = append(out, group{heading: c.Project, candidates: []domain.Candidate{c}})
+		out = append(out, group{heading: heading, candidates: []domain.Candidate{c}})
 	}
 	return out
 }
