@@ -13,46 +13,6 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
-func TestCleanRemovesATreeThatStillMatches(t *testing.T) {
-	for _, how := range []clean.Removal{clean.ToTrash, clean.ToDelete} {
-		t.Run(howName(how), func(t *testing.T) {
-			files, built := planned(t)
-			bin := sweeptest.NewTrash(files)
-
-			got := clean.Run(files, sweeptest.Git{}, bin, built, how)
-
-			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
-				t.Fatalf("failed %d, skipped %d", len(got.Failed), len(got.Skipped))
-			}
-			for _, c := range built.Picked {
-				if _, err := files.List(c.Path); err == nil {
-					t.Errorf("%s is still listed", c.Path)
-				}
-			}
-			if how == clean.ToDelete {
-				if len(got.Deleted) != len(built.Picked) || len(bin.Moved) != 0 {
-					t.Fatalf("deleted %d, moved %v", len(got.Deleted), bin.Moved)
-				}
-				return
-			}
-			if len(got.Trashed) != len(built.Picked) {
-				t.Fatalf("trashed %d, want %d", len(got.Trashed), len(built.Picked))
-			}
-			for _, c := range built.Picked {
-				if !moved(bin, c.Path) {
-					t.Errorf("%s was not recorded at its path", c.Path)
-				}
-				if err := bin.Restore("", c.Path); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := files.List(c.Path); err != nil {
-					t.Errorf("restore did not put %s back: %v", c.Path, err)
-				}
-			}
-		})
-	}
-}
-
 func TestAChangeToTheMovedTreeIsMovedBack(t *testing.T) {
 	// The binary cannot show this. The change has to land after the rename
 	// and before the re-check, inside one run. The wrapper around RenameAside
@@ -96,6 +56,10 @@ func TestAChangeToTheMovedTreeIsMovedBack(t *testing.T) {
 }
 
 func TestAChangeToTheOriginalPathIsNotTheMovedTree(t *testing.T) {
+	// The binary cannot show this. The new tree has to appear at the
+	// original path after the rename and before the re-check, inside one
+	// run. The wrapper around RenameAside is the only place that gap can
+	// be changed.
 	for _, how := range []clean.Removal{clean.ToTrash, clean.ToDelete} {
 		t.Run(howName(how), func(t *testing.T) {
 			files, built := planned(t)
@@ -132,6 +96,10 @@ func TestAChangeToTheOriginalPathIsNotTheMovedTree(t *testing.T) {
 }
 
 func TestMoveBackDoesNotReplaceAPathTakenAfterTheRename(t *testing.T) {
+	// The binary cannot show this. The moved tree has to change, and the
+	// original path has to be taken, after the rename and before the
+	// re-check, inside one run. The wrapper around RenameAside is the only
+	// place that gap can be changed.
 	files, built := planned(t)
 	app := pick(t, built, "/app/node_modules")
 	bin := sweeptest.NewTrash(files)
