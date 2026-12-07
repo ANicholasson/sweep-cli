@@ -10,7 +10,26 @@ import (
 	"syscall"
 )
 
+// callExclusive is the rename that refuses to replace an existing name.
+// A test sets it when that call is not offered by the file system.
+var callExclusive = exclusiveBetween
+
 func renameNoReplace(oldpath, oldRoot, newpath, newRoot string) error {
+	err := callExclusive(oldpath, oldRoot, newpath, newRoot)
+	if err == nil || !exclusiveUnsupported(err) {
+		return err
+	}
+	// The file system has no exclusive rename. A name that is already
+	// there is left alone. A free name is renamed with the ordinary call.
+	if _, statErr := os.Lstat(newpath); statErr == nil {
+		return &os.PathError{Op: "move", Path: oldpath, Err: os.ErrExist}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+	return renameBetween(oldpath, oldRoot, false, newpath, newRoot, false)
+}
+
+func exclusiveBetween(oldpath, oldRoot, newpath, newRoot string) error {
 	oldfd, err := openParent(oldpath, oldRoot, false)
 	if err != nil {
 		return err
@@ -25,6 +44,13 @@ func renameNoReplace(oldpath, oldRoot, newpath, newRoot string) error {
 		return &os.PathError{Op: "move", Path: oldpath, Err: err}
 	}
 	return nil
+}
+
+func exclusiveUnsupported(err error) bool {
+	return errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENOSYS)
 }
 
 func renameBetween(oldpath, oldRoot string, followOld bool, newpath, newRoot string, followNew bool) error {
