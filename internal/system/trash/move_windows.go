@@ -34,10 +34,15 @@ func In(dir string) Mover { return Mover{dir: dir} }
 // A rename that fails, including one onto another volume, leaves path where
 // it was. Move does not copy and it does not delete path.
 func (m Mover) Move(root, path string) error {
+	return m.MoveAs(root, path, path)
+}
+
+// MoveAs moves the tree at held and records path in the trash info.
+func (m Mover) MoveAs(root, held, path string) error {
 	if m.dir == "" {
-		return recycleMove(root, path)
+		return recycleMoveAs(root, held, path)
 	}
-	return m.dirMove(root, path)
+	return m.dirMoveAs(root, held, path)
 }
 
 // Restore puts the most recent Move of path back. path must be gone from

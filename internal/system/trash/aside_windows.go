@@ -1,0 +1,133 @@
+//go:build windows
+
+package trash
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+)
+
+func moveNew(oldpath, oldRoot, newpath, newRoot string) error {
+	return renameBetween(oldpath, oldRoot, false, newpath, newRoot, false)
+}
+
+func nameTaken(err error) bool {
+	return errors.Is(err, os.ErrExist)
+}
+
+func mkdirIn(root, dir, name string) error {
+	parent, err := openBeneath(dir, root, destAccess)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	if err := mkdirRelative(parent, name); err != nil {
+		return &os.PathError{Op: "mkdir", Path: name, Err: err}
+	}
+	return nil
+}
+
+func namesIn(root, dir string) ([]string, error) {
+	h, err := openBeneath(dir, root, parentAccess)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	return listNames(h)
+}
+
+func setMtimeIn(root, dir, name string, when time.Time) error {
+	parent, err := openBeneath(dir, root, parentAccess)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	h, err := openRelative(parent, name, fileWriteAttributes|synchronize, dirOptions)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	ft := syscall.NsecToFiletime(when.UnixNano())
+	if err := syscall.SetFileTime(h, nil, &ft, &ft); err != nil {
+		return &os.PathError{Op: "chtimes", Path: name, Err: err}
+	}
+	return nil
+}
+
+func removeEmptyName(root, dir, name string) error {
+	parent, h, err := openEmpty(root, dir, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	if h == 0 {
+		return &os.PathError{Op: "remove", Path: name, Err: errors.New("not an empty directory")}
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	return markDeleted(h)
+}
+
+func releaseIf(root, path string, id scan.FileID) error {
+	parent, h, err := openEmpty(root, filepath.Dir(path), filepath.Base(path))
+	if err != nil || h == 0 {
+		if parent != 0 {
+			if closeErr := syscall.CloseHandle(parent); closeErr != nil {
+				return nil
+			}
+		}
+		return nil
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	defer func() { _ = syscall.CloseHandle(h) }()
+	info, err := handleInfo(h)
+	if err != nil {
+		return nil
+	}
+	file := uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
+	if uint64(info.VolumeSerialNumber) != id.Volume || file != id.File {
+		return nil
+	}
+	if err := markDeleted(h); err != nil {
+		return nil
+	}
+	return nil
+}
+
+// openEmpty opens dir without following a Link at root or beneath it, and
+// opens name the same way when it is an empty directory. h is 0 when name
+// is a Link, is not a directory, or still holds a name. The caller closes
+// both handles.
+func openEmpty(root, dir, name string) (parent, h syscall.Handle, err error) {
+	if name == "" || name == "." || name == ".." {
+		return 0, 0, &os.PathError{Op: "open", Path: name, Err: errors.New("a component has no usable name")}
+	}
+	parent, err = openBeneath(dir, root, parentAccess)
+	if err != nil {
+		return 0, 0, err
+	}
+	h, err = openRelative(parent, name, deleteAccess|fileListDirectory|fileReadAttributes|synchronize|standardRightsRead, childOptions)
+	if err != nil {
+		return parent, 0, nil
+	}
+	rep, rerr := handleIsReparse(h)
+	if rerr != nil || rep {
+		_ = syscall.CloseHandle(h)
+		return parent, 0, nil
+	}
+	dirOK, derr := handleIsDir(h)
+	if derr != nil || !dirOK {
+		_ = syscall.CloseHandle(h)
+		return parent, 0, nil
+	}
+	names, nerr := listNames(h)
+	if nerr != nil || len(names) != 0 {
+		_ = syscall.CloseHandle(h)
+		return parent, 0, nil
+	}
+	return parent, h, nil
+}

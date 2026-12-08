@@ -28,15 +28,29 @@ func In(dir string) Mover { return Mover{dir: dir} }
 // system, leaves path where it was. Move does not copy and it does not
 // delete path.
 func (m Mover) Move(root, path string) error {
+	return m.moveRecorded(root, path, path)
+}
+
+// MoveAs moves the tree at held and records path in the trash info.
+func (m Mover) MoveAs(root, held, path string) error {
+	return m.moveRecorded(root, held, path)
+}
+
+func (m Mover) moveRecorded(root, held, record string) error {
 	if m.dir == "" && m.home == "" {
 		return ErrUnavailable
 	}
-	abs, err := filepath.Abs(path)
+	heldAbs, err := filepath.Abs(held)
 	if err != nil {
 		return err
 	}
-	abs = filepath.Clean(abs)
-	trash, err := m.locate(abs, root)
+	heldAbs = filepath.Clean(heldAbs)
+	recordAbs, err := filepath.Abs(record)
+	if err != nil {
+		return err
+	}
+	recordAbs = filepath.Clean(recordAbs)
+	trash, err := m.locate(heldAbs, root)
 	if err != nil {
 		return err
 	}
@@ -47,12 +61,12 @@ func (m Mover) Move(root, path string) error {
 	if err := os.MkdirAll(info, 0o700); err != nil {
 		return err
 	}
-	name, infoPath, err := place(abs, files, info)
+	name, infoPath, err := place(recordAbs, files, info)
 	if err != nil {
 		return err
 	}
 	dest := filepath.Join(files, name)
-	if err := renameBetween(abs, root, false, dest, "", true); err != nil {
+	if err := renameBetween(heldAbs, root, false, dest, "", true); err != nil {
 		_ = os.Remove(infoPath)
 		return err
 	}

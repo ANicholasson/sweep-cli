@@ -6,16 +6,16 @@ The chosen fix renames the Candidate aside inside its Root, re-checks that moved
 
 A handle already open inside the Candidate can still change the moved tree after the re-check. The rename does not close that handle. That is left open.
 
-Clean is not changed here. The change to Clean is still to do, in issue #66.
+Clean renames the Candidate aside inside its Root, re-checks that moved tree, and then trashes or deletes it or moves it back. A Candidate that is its own Root is renamed to a name inside that Root.
 
 ## Considered Options
 
 - **One step that compares the Fingerprint and removes the Candidate together.** Rejected: no filesystem compares a directory tree and removes it as one operation. Delete walks the tree and removes one name at a time. A step that a check only declares atomic cannot be built.
-- **Leave the re-check and the removal as two steps, as Clean does now.** Rejected: the counterexample above removes a Candidate that changed since the Plan.
+- **Leave the re-check and the removal as two steps.** Rejected: the counterexample above removes a Candidate that changed since the Plan.
 
 ## Consequences
 
 - The removal acts on the tree that was re-checked, not on whatever is at the original path when the removal runs.
-- A change to the original path after the rename stays there. Moving the Candidate back puts that tree at its path again, and nothing inside it was removed.
+- A change to the original path after the rename stays there. Moving the Candidate back puts that tree at its path again, and nothing inside it was removed. The empty directory left when a Candidate is its own Root is removed only when it is still that same directory. A directory or a Link put at the original path stays, and a Link is not followed. The size compared for that Candidate uses the allocation of its directory from before the rename.
 - A handle already open inside the Candidate is not covered. A write through that handle after the re-check can still be trashed or deleted.
-- Issue #66 tracks the change to Clean. This record does not make that change.
+- Clean does this for Trash and for Delete.

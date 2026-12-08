@@ -21,10 +21,25 @@ import (
 // root is the Root the path was reached from. A Link above that Root may
 // be followed, because that is how the caller spelled it. A Link beneath
 // the Root is refused.
+//
+// RenameAside renames path to a free name inside root and returns that
+// path. A Candidate that is its own Root is renamed to a name inside that
+// Root. The tree is not deleted. On error, path is unchanged.
+// MoveBack renames held to path and does not replace a path that is already
+// there. On error, held stays inside root. MoveAs moves the tree at held
+// into the trash and records path as where it came from. MoveAs never
+// deletes. On error, held is unchanged. Release removes path when it is
+// still the empty directory id names. A missing path, a Link, a different
+// file, and a directory that holds a name are left alone. Release does not
+// follow a Link, and it does not touch a path outside root.
 type Trash interface {
 	Move(root, path string) error
 	Restore(root, path string) error
 	Delete(root, path string) error
+	RenameAside(root, path string) (string, error)
+	MoveBack(root, held, path string) error
+	MoveAs(root, held, path string) error
+	Release(root, path string, id scan.FileID) error
 }
 
 type Removal uint8
@@ -66,14 +81,17 @@ type Item struct {
 	Size domain.Size
 }
 
-// Skip is a Candidate a Safety rule kept. Nothing inside it was touched.
+// Skip is a Candidate a Safety rule kept. A Git or Root skip is not
+// renamed. A Fingerprint skip is back at its path, and nothing inside it
+// was removed.
 type Skip struct {
 	Item
 	Rule Rule
 }
 
 // Failure is a Candidate that could not be trashed or deleted. A failed
-// Trash is still in place. A failed Delete may be partly gone.
+// Trash is still at its path. A failed Delete may be partly gone. A failed
+// move back leaves the tree at the name it was renamed to.
 type Failure struct {
 	Item
 	Err error
@@ -114,8 +132,12 @@ const (
 // one whose files git no longer tracks, and one locked after the Plan.
 // It is not treated as an ordinary untracked directory.
 //
-// The Fingerprint rule is last. A Candidate whose Fingerprint no longer
-// matches is a Skip.
+// The Fingerprint rule is last. The Candidate is renamed aside inside its
+// Root, and the Fingerprint is read from that moved tree. A match is
+// trashed or deleted there. A mismatch, or a Fingerprint that cannot be
+// read, moves the Candidate back and is a Skip. A change to the original
+// path after the rename is not a change to the moved tree. A Candidate
+// that is its own Root is renamed to a name inside that Root.
 func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Removal) Result {
 	out := Result{How: removal}
 	for _, c := range p.Picked {
@@ -133,19 +155,42 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Git})
 			continue
 		}
-		same, err := plan.Match(files, c)
+		before, err := files.Space(c.Path)
+		if err != nil {
+			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
+			continue
+		}
+		held, err := bin.RenameAside(string(root), c.Path)
+		if err != nil {
+			out.Failed = append(out.Failed, Failure{Item: item, Err: err})
+			continue
+		}
+		same, err := plan.MatchTree(files, c.Path, held, before.Bytes, c.Fingerprint)
 		if err != nil || !same {
+			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
+				out.Failed = append(out.Failed, Failure{Item: item, Err: backErr})
+				continue
+			}
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
 			continue
 		}
 		if removal == ToDelete {
-			err = bin.Delete(string(root), c.Path)
+			err = bin.Delete(string(root), held)
 		} else {
-			err = bin.Move(string(root), c.Path)
+			err = bin.MoveAs(string(root), held, c.Path)
 		}
 		if err != nil {
+			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
+				err = errors.Join(err, backErr)
+			}
 			out.Failed = append(out.Failed, Failure{Item: item, Err: err})
 			continue
+		}
+		if space, spaceErr := files.Space(c.Path); spaceErr == nil && space.File == c.Fingerprint.ID {
+			if relErr := bin.Release(string(root), c.Path, c.Fingerprint.ID); relErr != nil {
+				out.Failed = append(out.Failed, Failure{Item: item, Err: relErr})
+				continue
+			}
 		}
 		if removal == ToDelete {
 			out.Deleted = append(out.Deleted, item)

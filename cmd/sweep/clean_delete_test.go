@@ -10,6 +10,38 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
 )
 
+func TestCleanDeletesASharedCacheWithoutLeavingItsRoot(t *testing.T) {
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.home = filepath.Join(dir, "home")
+	b.data = filepath.Join(dir, "trash-home")
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	cache := answerCache(t, key, at)
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", cache, at(key.Root))
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+
+	got := b.run(t, dir, "clean", "--delete", "--plan", planPath)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+		t.Fatalf("the cache is still in place: %v", err)
+	}
+	parent, err := os.ReadDir(filepath.Dir(cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range parent {
+		if strings.Contains(e.Name(), ".aside.") {
+			t.Errorf("aside name %s is outside the Root", e.Name())
+		}
+	}
+	assertTrashEmpty(t, b.data)
+}
+
 func TestCleanDeletesThePlanAndLeavesTheTrashEmpty(t *testing.T) {
 	b := build(t)
 	dir, key := b.buildFixture(t)

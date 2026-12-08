@@ -44,6 +44,10 @@ func renameAt(olddirfd int, oldpath string, newdirfd int, newpath string) error 
 	return unix.Renameat(olddirfd, oldpath, newdirfd, newpath)
 }
 
+func renameExclusive(olddirfd int, oldpath string, newdirfd int, newpath string) error {
+	return unix.RenameatxNp(olddirfd, oldpath, newdirfd, newpath, unix.RENAME_EXCL)
+}
+
 func openAt(dirfd int, path string, flags int, mode uint32) (int, error) {
 	return unix.Openat(dirfd, path, flags, mode)
 }

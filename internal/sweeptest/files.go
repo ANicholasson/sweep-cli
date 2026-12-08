@@ -88,6 +88,21 @@ func (f *Files) AsLink(p string) { f.nodes[path.Join(Top, p)].is = scan.Link }
 // Touch sets the modification time of p, which is beneath Top.
 func (f *Files) Touch(p string, at time.Time) { f.nodes[path.Join(Top, p)].modified = at }
 
+// TouchAt sets the modification time of abs, a full path in the fake.
+func (f *Files) TouchAt(abs string, at time.Time) { f.nodes[abs].modified = at }
+
+// PlantFile adds a file at abs. Its parent is already a directory.
+func (f *Files) PlantFile(abs string) {
+	parent := f.nodes[path.Dir(abs)]
+	f.nodes[abs] = &fakeNode{
+		is:       scan.File,
+		space:    scan.Space{Bytes: 512, File: scan.FileID{Volume: 1, File: uint64(len(f.nodes)) + 1000}},
+		modified: time.Unix(9, 0).UTC(),
+	}
+	parent.inside = append(parent.inside, path.Base(abs))
+	slices.Sort(parent.inside)
+}
+
 func (f *Files) List(dir string) ([]scan.Entry, error) {
 	n, err := f.at("list", dir)
 	if err != nil {

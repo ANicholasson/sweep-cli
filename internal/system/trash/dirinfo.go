@@ -12,35 +12,35 @@ import (
 	"time"
 )
 
-// dirMove puts path in m.dir. The info file is written first. path is
-// renamed onto the same file system. A Link above root is followed,
-// because that is how the caller spelled the Root. A Link beneath root
-// is not followed. A rename that fails, including one onto another file
-// system, leaves path where it was. dirMove does not copy and it does not
-// delete path.
-func (m Mover) dirMove(root, path string) error {
+// dirMoveAs puts the tree at held into m.dir and records record.
+func (m Mover) dirMoveAs(root, held, record string) error {
 	if m.dir == "" {
 		return ErrUnavailable
 	}
-	abs, err := filepath.Abs(path)
+	heldAbs, err := filepath.Abs(held)
 	if err != nil {
 		return err
 	}
-	abs = filepath.Clean(abs)
+	heldAbs = filepath.Clean(heldAbs)
+	recordAbs, err := filepath.Abs(record)
+	if err != nil {
+		return err
+	}
+	recordAbs = filepath.Clean(recordAbs)
 	if err := os.MkdirAll(filepath.Join(m.dir, "files"), 0o700); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Join(m.dir, "info"), 0o700); err != nil {
 		return err
 	}
-	name, infoPath, err := m.place(abs)
+	name, infoPath, err := m.place(recordAbs)
 	if err != nil {
 		return err
 	}
 	dest := filepath.Join(m.dir, "files", name)
 	// A Link above the Root is followed. A Link beneath it is not. The
 	// trash may sit behind a Link.
-	if err := renameBetween(abs, root, false, dest, "", true); err != nil {
+	if err := renameBetween(heldAbs, root, false, dest, "", true); err != nil {
 		_ = os.Remove(infoPath)
 		return err
 	}

@@ -28,9 +28,10 @@ fails, the list returns with the error under the keys and the ticks
 kept. Nothing is moved yet. `j` and `k` move through that review, and
 the total stays on screen. `n` returns to the list and the ticks stay.
 `y` confirms. Confirming writes that Plan and runs the same Clean as
-`sweep clean --plan`, re-checking the Git rule, the Root rule and the
-Fingerprint rule. The screen then shows what was moved to
-the trash, each Skip with its rule, and each failure. `j` and `k` move
+`sweep clean --plan`, renaming each Candidate aside and re-checking the
+Git rule, the Root rule and the Fingerprint of that moved tree. The
+screen then shows what was moved to the trash, each Skip with its rule,
+and each failure. `j` and `k` move
 through that report, and quit stays on screen. Trashed space is
 described as moved to the trash. `q` leaves that screen. Quitting from
 the list, or from the review, writes no Plan and removes nothing.
@@ -178,9 +179,14 @@ A usage error writes no Plan.
     sweep clean --plan file [--delete]
 
 `sweep clean --plan file` carries out exactly the Plan in that file.
-Immediately before it takes a Candidate it re-checks the Git rule, the
-Root rule and the Fingerprint rule. A Candidate that fails one is a Skip,
-named with that rule, and nothing inside it is touched. The Root rule
+Immediately before it takes a Candidate it re-checks the Git rule and the
+Root rule, renames the Candidate aside inside its Root, and
+re-checks the Fingerprint of that moved tree. A Candidate that fails the
+Git rule or the Root rule is a Skip, and nothing inside it is touched. A
+Fingerprint that does not match moves the Candidate back, and nothing
+inside it is removed. A change to the original path after the rename is
+not a change to the moved tree. A directory or a Link put at that path
+stays, and a Link is not followed. The Root rule
 reaches the Candidate from a Root one component at a time and does not
 follow a Link, so a directory above the Candidate that was swapped for a
 Link is a Skip. A Candidate that holds a directory sweep cannot read is a
@@ -198,8 +204,8 @@ The summary lists what was moved to the trash, what was skipped and what
 failed. Space that was moved is not called reclaimed.
 
 `--delete` makes that one run Delete instead of Trash. The output says
-the removal is permanent before anything is removed. The same three
-Safety rules are re-checked before each Delete. The summary lists what
+the removal is permanent before anything is removed. Delete uses the same
+rename and the same three Safety rules. The summary lists what
 was deleted and calls that space reclaimed. A Candidate that could not
 be deleted is a failure, and the rest of the Plan continues. No
 configuration key can make Delete the default. `--delete` on a dry run

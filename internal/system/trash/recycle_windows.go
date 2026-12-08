@@ -45,16 +45,20 @@ const (
 	driveRemote    = 4
 )
 
-func recycleMove(root, path string) error {
-	abs, err := absPath(path)
+func recycleMoveAs(root, held, record string) error {
+	heldAbs, err := absPath(held)
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(abs)
+	recordAbs, err := absPath(record)
 	if err != nil {
 		return err
 	}
-	bin, err := recycleBin(abs)
+	info, err := os.Lstat(heldAbs)
+	if err != nil {
+		return err
+	}
+	bin, err := recycleBin(heldAbs)
 	if err != nil {
 		return err
 	}
@@ -68,19 +72,19 @@ func recycleMove(root, path string) error {
 	} else if !st.IsDir() {
 		return fmt.Errorf("%s has no Recycle Bin", bin)
 	}
-	suffix, iPath, err := claimInfo(bin, info.Name(), abs, info)
+	suffix, iPath, err := claimInfo(bin, filepath.Base(recordAbs), recordAbs, info)
 	if err != nil {
 		return err
 	}
 	dest := filepath.Join(bin, "$R"+suffix)
-	if err := renameBetween(abs, root, false, dest, "", true); err != nil {
+	if err := renameBetween(heldAbs, root, false, dest, "", true); err != nil {
 		_ = os.Remove(iPath)
 		return err
 	}
 	// The index file is one this move created. The Candidate keeps the
 	// attributes it had.
 	hideInfo(iPath)
-	notifyRemoved(abs, info.IsDir())
+	notifyRemoved(heldAbs, info.IsDir())
 	notify(shcneUpdateDir, bin)
 	return nil
 }

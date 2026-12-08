@@ -111,6 +111,51 @@ func TrashContract(t *testing.T, open func(t *testing.T, tree Tree) (clean.Trash
 			t.Errorf("the two files were not restored as themselves")
 		}
 	})
+
+	t.Run("a renamed tree keeps its identity and the trash records its path", func(t *testing.T) {
+		bin, view, top := open(t, Tree{"dir/child.txt": File{Bytes: 4}})
+		dir := named(t, view, top, "dir")
+		child := named(t, view, dir, "child.txt")
+		dirID := identity(t, view, dir)
+		childID := identity(t, view, child)
+
+		held, err := bin.RenameAside(top, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(entryNames(t, view, top), "dir") {
+			t.Fatal("the directory is still at its path")
+		}
+		if identity(t, view, held) != dirID {
+			t.Errorf("the renamed directory is not the same file")
+		}
+		if identity(t, view, named(t, view, held, "child.txt")) != childID {
+			t.Errorf("a file inside the renamed directory is not the same file")
+		}
+		if err := bin.MoveBack(top, held, dir); err != nil {
+			t.Fatal(err)
+		}
+		if identity(t, view, dir) != dirID || identity(t, view, child) != childID {
+			t.Errorf("moving back changed the file identity")
+		}
+
+		held, err = bin.RenameAside(top, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bin.MoveAs(top, held, dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := view.List(held); err == nil {
+			t.Fatal("the renamed directory can still be listed")
+		}
+		if err := bin.Restore(top, dir); err != nil {
+			t.Fatal(err)
+		}
+		if identity(t, view, dir) != dirID || identity(t, view, named(t, view, dir, "child.txt")) != childID {
+			t.Errorf("restore put back a different tree")
+		}
+	})
 }
 
 func named(t *testing.T, view TrashView, dir, name string) string {

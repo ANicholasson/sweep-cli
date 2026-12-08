@@ -263,12 +263,40 @@ func FingerprintOf(files scan.Files, path string) (Fingerprint, error) {
 // Match reports whether path still has the Fingerprint a Plan recorded.
 // An error means the Fingerprint could not be read, so it does not match.
 func Match(files scan.Files, picked Picked) (bool, error) {
-	got, err := FingerprintOf(files, picked.Path)
+	return MatchTree(files, picked.Path, picked.Path, 0, picked.Fingerprint)
+}
+
+// MatchTree reports whether the tree at held still has want. A pure rename
+// keeps the file identity. A Candidate that is its own Root is renamed to
+// a directory inside it, so the identity stays on anchor. anchorBytes is
+// the allocation of that directory before the rename. Adding the aside
+// name can grow the allocation, and removing the other names does not
+// shrink it, so a later read of the directory is not the size the Plan
+// recorded.
+func MatchTree(files scan.Files, anchor, held string, anchorBytes int64, want Fingerprint) (bool, error) {
+	got, err := FingerprintOf(files, held)
 	if err != nil {
 		return false, err
 	}
-	want := picked.Fingerprint
-	return got.ID == want.ID && got.Entries == want.Entries && got.Size == want.Size && got.Newest.Equal(want.Newest), nil
+	heldSpace, err := files.Space(held)
+	if err != nil {
+		return false, err
+	}
+	if heldSpace.File == want.ID {
+		return got.Entries == want.Entries && got.Size == want.Size && got.Newest.Equal(want.Newest), nil
+	}
+	if held == anchor || !safety.Beneath(anchor, held, false) {
+		return false, nil
+	}
+	anchorSpace, err := files.Space(anchor)
+	if err != nil {
+		return false, err
+	}
+	if anchorSpace.File != want.ID {
+		return false, nil
+	}
+	size := got.Size - domain.Size(heldSpace.Bytes) + domain.Size(anchorBytes)
+	return got.Entries == want.Entries && size == want.Size && got.Newest.Equal(want.Newest), nil
 }
 
 // Every list is [] when it is empty, never null.

@@ -2,6 +2,8 @@
 
 package trash
 
+import "github.com/ANicholasson/sweep-cli/internal/domain/scan"
+
 // Mover refuses every move. This operating system has no trash adapter yet,
 // so the directory a Linux, macOS or Windows Mover would use is not kept.
 type Mover struct{}
@@ -22,3 +24,11 @@ func (Mover) Move(string, string) error { return ErrUnavailable }
 func (Mover) Restore(string, string) error { return ErrUnavailable }
 
 func (Mover) Delete(string, string) error { return ErrUnavailable }
+
+func (Mover) RenameAside(string, string) (string, error) { return "", ErrUnavailable }
+
+func (Mover) MoveBack(string, string, string) error { return ErrUnavailable }
+
+func (Mover) MoveAs(string, string, string) error { return ErrUnavailable }
+
+func (Mover) Release(string, string, scan.FileID) error { return ErrUnavailable }
