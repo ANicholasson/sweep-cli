@@ -11,6 +11,48 @@ import (
 	"testing"
 )
 
+func TestRenameAsideOfTheRootKeepsTheDirectoryMode(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := directoryMode(t, cache)
+
+	held, err := In(filepath.Join(dir, "Trash")).RenameAside(cache, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(held, cache+string(filepath.Separator)) {
+		t.Fatalf("renamed to %s, which is outside %s", held, cache)
+	}
+	if got := directoryMode(t, held); got != before {
+		t.Errorf("renamed directory mode is %#o, stat reported %#o", got, before)
+	}
+	if got := directoryMode(t, cache); got != before {
+		t.Errorf("shell mode is %#o, stat reported %#o", got, before)
+	}
+	got, err := os.ReadFile(filepath.Join(held, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Errorf("the renamed tree is %q, %v", got, err)
+	}
+}
+
+func directoryMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+}
+
 func TestRenameAsideOfTheRootStaysInside(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "_cacache")

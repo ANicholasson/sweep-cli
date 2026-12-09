@@ -20,7 +20,7 @@ func nameTaken(err error) bool {
 	return errors.Is(err, os.ErrExist)
 }
 
-func mkdirIn(root, dir, name string) error {
+func mkdirIn(root, dir, name string, _ os.FileMode) error {
 	parent, err := openBeneath(dir, root, destAccess)
 	if err != nil {
 		return err
@@ -30,6 +30,33 @@ func mkdirIn(root, dir, name string) error {
 		return &os.PathError{Op: "mkdir", Path: name, Err: err}
 	}
 	return nil
+}
+
+func setModeIn(root, dir, name string, mode os.FileMode) error {
+	if mode.Perm()&0o200 != 0 {
+		return nil
+	}
+	parent, err := openBeneath(dir, root, parentAccess)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	h, err := openRelative(parent, name, fileReadAttributes|synchronize, dirOptions)
+	if err != nil {
+		return err
+	}
+	rep, rerr := handleIsReparse(h)
+	closeErr := syscall.CloseHandle(h)
+	if rerr != nil {
+		return rerr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if rep {
+		return &os.PathError{Op: "chmod", Path: name, Err: errors.New("it is a Link")}
+	}
+	return os.Chmod(filepath.Join(dir, name), mode)
 }
 
 func namesIn(root, dir string) ([]string, error) {

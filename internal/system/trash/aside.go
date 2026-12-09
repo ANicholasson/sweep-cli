@@ -102,7 +102,7 @@ func renameInside(root, path string) (string, error) {
 	base := filepath.Base(path)
 	for n := 1; n < 100000; n++ {
 		name := fmt.Sprintf(".%s.aside.%d", base, n)
-		err := mkdirIn(root, path, name)
+		err := mkdirIn(root, path, name, info.Mode())
 		if os.IsExist(err) {
 			continue
 		}
@@ -117,6 +117,12 @@ func renameInside(root, path string) (string, error) {
 			return "", err
 		}
 		if err := setMtimeIn(root, path, name, info.ModTime()); err != nil {
+			if backErr := restoreInside(root, dest, path); backErr != nil {
+				return "", errors.Join(err, backErr)
+			}
+			return "", err
+		}
+		if err := setModeIn(root, path, name, info.Mode()); err != nil {
 			if backErr := restoreInside(root, dest, path); backErr != nil {
 				return "", errors.Join(err, backErr)
 			}

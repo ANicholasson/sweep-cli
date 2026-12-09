@@ -21,16 +21,47 @@ func nameTaken(err error) bool {
 	return errors.Is(err, os.ErrExist) || errors.Is(err, syscall.ENOTEMPTY)
 }
 
-func mkdirIn(root, dir, name string) error {
+func mkdirIn(root, dir, name string, mode os.FileMode) error {
 	fd, err := openBeneath(dir, root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = syscall.Close(fd) }()
-	if err := unix.Mkdirat(fd, name, 0o700); err != nil {
+	if err := unix.Mkdirat(fd, name, unixMode(mode)); err != nil {
 		return &os.PathError{Op: "mkdir", Path: name, Err: err}
 	}
 	return nil
+}
+
+func setModeIn(root, dir, name string, mode os.FileMode) error {
+	parent, err := openBeneath(dir, root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(parent) }()
+	child, err := openAt(parent, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "chmod", Path: name, Err: err}
+	}
+	defer func() { _ = syscall.Close(child) }()
+	if err := unix.Fchmod(child, unixMode(mode)); err != nil {
+		return &os.PathError{Op: "chmod", Path: name, Err: err}
+	}
+	return nil
+}
+
+func unixMode(mode os.FileMode) uint32 {
+	perm := uint32(mode.Perm())
+	if mode&os.ModeSetuid != 0 {
+		perm |= unix.S_ISUID
+	}
+	if mode&os.ModeSetgid != 0 {
+		perm |= unix.S_ISGID
+	}
+	if mode&os.ModeSticky != 0 {
+		perm |= unix.S_ISVTX
+	}
+	return perm
 }
 
 func namesIn(root, dir string) ([]string, error) {
