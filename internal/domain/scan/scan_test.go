@@ -64,24 +64,11 @@ func TestSizeCountsEachDirectoryAndEachHardLinkedFileOnce(t *testing.T) {
 	}
 }
 
-func TestAHardLinkOutsideTheCandidateMarksTheSize(t *testing.T) {
-	files := sweeptest.NewFiles(sweeptest.Tree{
-		"app/package.json":           sweeptest.File{Bytes: 1},
-		"app/keep/LICENSE":           sweeptest.File{Bytes: 64 << 10},
-		"app/node_modules/a/LICENSE": sweeptest.HardLink{To: "app/keep/LICENSE"},
-	})
-
-	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, []domain.Root{sweeptest.Top}, []domain.Ecosystem{web}, scanNow, defaultSettings)
-
-	nodeModules := domain.Size(sweeptest.DirSpace)
-	nestedDir := domain.Size(sweeptest.DirSpace)
-	license := domain.Size(64 << 10)
-	want := nodeModules + nestedDir + license
-	if len(got.Candidates) != 1 || got.Candidates[0].Size != want || !got.Candidates[0].HeldElsewhere {
-		t.Errorf("Candidates = %+v, want one of Size %d held elsewhere", got.Candidates, want)
-	}
-}
-
+// TestAnUnreadDirectoryDoesNotCallASizeHeldElsewhere is the part a binary
+// cannot show on every operating system. The other name sits in a directory
+// the walk cannot read, so the link count is higher than the names seen,
+// and that name is still inside the Candidate. Mode 0 does not hide a
+// directory on Windows or for root.
 func TestAnUnreadDirectoryDoesNotCallASizeHeldElsewhere(t *testing.T) {
 	denied := errors.New("permission denied")
 	files := sweeptest.NewFiles(sweeptest.Tree{

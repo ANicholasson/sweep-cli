@@ -279,6 +279,60 @@ func TestScanOfTheFixture(t *testing.T) {
 		}
 	})
 
+	t.Run("a hard link outside the Candidate is named, and a pair that stays inside is not", func(t *testing.T) {
+		out := scan(t, dir, root)
+		outside, inside := 0, 0
+		for _, want := range key.Candidates {
+			path := at(want.Path)
+			held := linksOutside(t, path)
+			var found bool
+			for _, c := range out.Candidates {
+				if !sameDir(t, c.Path, path) {
+					continue
+				}
+				found = true
+				onDisk := du(t, path)
+				if c.Size != onDisk || c.HeldElsewhere != held {
+					t.Errorf("%s: Size = %d, held_elsewhere = %v, du -s gives %d, and stat says held outside is %v", path, c.Size, c.HeldElsewhere, onDisk, held)
+				}
+			}
+			if !found {
+				t.Errorf("%s is not listed", want.Path)
+				continue
+			}
+			if held {
+				outside++
+			} else {
+				inside++
+			}
+		}
+		if outside == 0 || inside == 0 {
+			t.Fatalf("the Fixture has %d Candidates with a hard link outside and %d whose links sit inside, want both", outside, inside)
+		}
+
+		table := b.run(t, dir, "scan", root)
+		if table.status != 0 || table.stderr != "" {
+			t.Fatalf("sweep scan: exit status %d, stderr %q", table.status, table.stderr)
+		}
+		const heading = "Held elsewhere, so this Size may be more than a Clean gets back\n"
+		atHeading := strings.Index(table.stdout, "\n"+heading)
+		if atHeading < 0 || strings.Count(table.stdout, heading) != 1 {
+			t.Fatalf("the table is\n%s\nwant one held-elsewhere section", table.stdout)
+		}
+		section := table.stdout[atHeading+1:]
+		if end := strings.Index(section, "\n\n"); end >= 0 {
+			section = section[:end]
+		}
+		for _, want := range key.Candidates {
+			path := at(want.Path)
+			held := linksOutside(t, path)
+			named := strings.Contains(section, "\n  "+path)
+			if named != held {
+				t.Errorf("the section names %s: %v, and stat says held outside is %v\n%s", path, named, held, section)
+			}
+		}
+	})
+
 	t.Run("each Candidate is grouped by Project, and Stale follows Last used", func(t *testing.T) {
 		out := scan(t, dir, root)
 		table := b.run(t, dir, "scan", root)
@@ -1401,6 +1455,68 @@ func manifestBeside(project, candidate string) bool {
 		}
 	}
 	return false
+}
+
+// linksOutside reports whether stat gives some regular file inside candidate
+// more names than that candidate holds. The count is stat's, not a Size.
+func linksOutside(t *testing.T, candidate string) bool {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(candidate, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		for _, prev := range files {
+			prevInfo, err := os.Stat(prev)
+			if err != nil {
+				return err
+			}
+			if os.SameFile(prevInfo, info) {
+				return nil
+			}
+		}
+		files = append(files, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range files {
+		if linkCount(t, p) > namesInside(t, candidate, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func namesInside(t *testing.T, candidate, file string) int {
+	t.Helper()
+	target, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	err = filepath.WalkDir(candidate, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(target, info) {
+			n++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // newestOutside is the newest modification of the regular files in project

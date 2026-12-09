@@ -1,43 +1,31 @@
 # A Size held elsewhere
 
-When a file inside a Candidate has a hard link outside it, `sweep scan` says that this Size may be more than a Clean gets back. The table names that Candidate under `Held elsewhere, so this Size may be more than a Clean gets back`. The JSON sets `held_elsewhere` to true. When every hard link to those files is inside the Candidate, the section is absent and `held_elsewhere` is false. The Size is still what `du -s` reports, with each hard-linked file counted once. A Scan changes nothing.
+When a file inside a Candidate has a hard link outside it, `sweep scan` says that this Size may be more than a Clean gets back. The table names that Candidate under `Held elsewhere, so this Size may be more than a Clean gets back`. The JSON sets `held_elsewhere` to true. When every hard link to those files is inside the Candidate, the section does not name it and `held_elsewhere` is false. The Size is still what `du -s` reports, with each hard-linked file counted once. A Scan changes nothing.
 
 ## Sub-features
 
-- `outside` names the Candidate whose file also has a name outside it, in the table and in `held_elsewhere`.
-- `inside` leaves that section out for a Candidate whose hard-linked names are all inside it, and sets `held_elsewhere` to false.
+- `outside` names `projects/web-app/node_modules`, whose license also has a name outside the Candidate.
+- `inside` leaves `projects/stale-app/node_modules` out of that section. Both names of its note sit inside it.
 
 ## How to get to it (user POV)
 
-- Run `sweep scan <Root>` on a Project whose Candidate holds a file that is also linked outside that Candidate.
-- Run `sweep scan --json <Root>` for the same tree.
+- Run `sweep scan <Root>` on the Fixture's Root.
+- Run `sweep scan --json <Root>` for the same Root.
 
 ## Driving it with sweep-verify
 
 Preconditions:
 
 - Baseline preconditions from the [index](./README.md) hold.
-- The Fixture has no hard link that leaves a Candidate, so build a scratch tree in `$RUN/scratch/held`:
+- `projects/web-app/node_modules/fake-alpha/LICENSE`, `projects/web-app/node_modules/fake-beta/LICENSE`, and `projects/web-app/elsewhere/LICENSE` are one file. `stat` reports 3 links, and 2 of those names are inside `projects/web-app/node_modules`. Linux and Git Bash use `stat -c %h` and `stat -c %d:%i`. macOS uses `stat -f %l` and `stat -f %d:%i`.
+- `projects/stale-app/node_modules/fake-old/note.txt` and `note-again.txt` are one file. `stat` reports 2 links, and both names are inside that Candidate.
 
-```bash
-S="$RUN/scratch/held"
-mkdir -p "$S/shared/node_modules/pkg" "$S/shared/keep" "$S/inner/node_modules/pkg"
-printf '{}\n' > "$S/shared/package.json"
-printf '{}\n' > "$S/inner/package.json"
-printf 'shared\n' > "$S/shared/keep/body.txt"
-ln "$S/shared/keep/body.txt" "$S/shared/node_modules/pkg/body.txt"
-printf 'inner\n' > "$S/inner/node_modules/pkg/body.txt"
-ln "$S/inner/node_modules/pkg/body.txt" "$S/inner/node_modules/pkg/body-again.txt"
-```
-
-`stat` reports more links for `$S/shared/node_modules/pkg/body.txt` than the number of regular files inside `$S/shared/node_modules` that are that same file. For `$S/inner/node_modules/pkg/body.txt` those two numbers are equal and at least 2. Linux and Git Bash use `stat -c %h` and `stat -c %d:%i`. macOS uses `stat -f %l` and `stat -f %d:%i`.
-
-- **Both.** Run `"$H" run "$RUN" scan-held-elsewhere/both -- scan --json --no-shared-caches "$S"`. Exit status `0`, stderr empty. `candidates` has `$S/inner/node_modules` with `held_elsewhere` false and `$S/shared/node_modules` with `held_elsewhere` true, and no other Candidate. Each `size` equals `"$H" du "$RUN"` of that path.
-- **Table.** Run `"$H" run "$RUN" scan-held-elsewhere/table -- scan --no-shared-caches "$S"`. Exit status `0`, stderr empty. stdout has one line `Held elsewhere, so this Size may be more than a Clean gets back`, then `  $S/shared/node_modules`. That section does not name `$S/inner/node_modules`. The row for each Candidate is still present, and its Size is within 5% of one unit of the `du` bytes, as in [Scan as a table](./scan-table.md).
-- **Unchanged.** Both steps' `fixture-changes.txt` are empty. The scratch tree's files are still there, including both names of each hard-linked file.
+- **JSON.** Run `"$H" run "$RUN" scan-held-elsewhere/json -- scan --json projects`. Exit status `0`, stderr empty. `projects/web-app/node_modules` has `held_elsewhere` true. `projects/stale-app/node_modules` has `held_elsewhere` false. No other Candidate has `held_elsewhere` true. Each of those two `size` values equals `"$H" du "$RUN"` of that path.
+- **Table.** Run `"$H" run "$RUN" scan-held-elsewhere/table -- scan projects`. Exit status `0`, stderr empty. stdout has one line `Held elsewhere, so this Size may be more than a Clean gets back`, then `  $RUN/fixture/projects/web-app/node_modules`. That section does not name `$RUN/fixture/projects/stale-app/node_modules`. The row for each Candidate is still present.
+- **Unchanged.** Both steps' `fixture-changes.txt` are empty. `projects/web-app/elsewhere/LICENSE` is still there.
 
 ## Gotchas
 
-- `ln` without `-s` is the hard link. A symlink is a Link, and a Link is not a second name of the file.
-- `--no-shared-caches` keeps the npm cache out of this Scan. The cache in the Fixture's home has its own hard-linked pair, and that pair sits inside the cache.
+- The third name is a hard link. A symlink would be a Link, and a Link is not another name of the file.
 - The Size still counts the file once. A larger `size` than `du` means the hard link was counted twice, which is a different failure.
+- The npm cache has its own hard-linked pair, and both names sit inside the cache, so `held_elsewhere` is false there.
