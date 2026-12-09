@@ -285,9 +285,11 @@ Re-run the Fingerprint check when the clean feature changes.
     go run ./tools/fingerprint
 
 It exits 0 when a Candidate that changed since the Plan is never
-removed. Trash and Delete are both in the check.
-`go run ./tools/fingerprint -broken` drops the re-check and exits
-non-zero. The result is recorded in
+removed. The default is the rename-aside model. Trash and Delete are
+both in the check.
+`go run ./tools/fingerprint -twostep` is the old two-step model and
+exits non-zero. `go run ./tools/fingerprint -broken` drops the
+re-check and exits non-zero. The result is recorded in
 [tools/fingerprint/result.md](tools/fingerprint/result.md).
 
 A change is done when the gate passes.
