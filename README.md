@@ -241,7 +241,14 @@ sweep deletes files, so these rules are non-negotiable:
    longer tracks.
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
-3. If anything changed between the plan and the delete, skip that path.
+3. A Clean renames the Candidate aside inside its Root and compares that
+   moved tree with its Fingerprint. A Candidate that is its own Root is
+   renamed to a name inside that Root. A Candidate whose renamed tree no
+   longer matches the Plan is a Skip. A mismatch moves the Candidate
+   back. A change to the original path after the rename is not a change
+   to the moved tree.
+   A directory or a Link put at that path stays, and a Link is not
+   followed.
 
 A Scan does not close one case. A directory above the one being listed can be swapped for a Link and then followed. A Clean must.
 
