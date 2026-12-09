@@ -67,6 +67,79 @@ func TestCleanOfASharedCacheRenamesItInsideItsRoot(t *testing.T) {
 	}
 }
 
+func TestCleanOfASharedCacheRestoresItsDirectoryMode(t *testing.T) {
+	if !movesToTrash() {
+		t.Skip("this operating system has no trash yet, so a Clean removes nothing")
+	}
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.home = filepath.Join(dir, "home")
+	b.data = filepath.Join(dir, "trash-home")
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	cache := answerCache(t, key, at)
+	note := filepath.Join(cache, "index-v5", "a")
+	body, err := os.ReadFile(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	before := directoryMode(t, cache)
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", cache, at(key.Root))
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	if !planHolds(t, decodePlan(t, planPath), cache) {
+		t.Fatal("the Plan does not hold the Shared cache")
+	}
+
+	got := b.run(t, dir, "clean", "--plan", planPath)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+		t.Fatalf("the cache is still in place: %v", err)
+	}
+	parent, err := os.ReadDir(filepath.Dir(cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range parent {
+		if strings.Contains(e.Name(), ".aside.") {
+			t.Errorf("aside name %s is outside the Root", e.Name())
+		}
+	}
+	trashAt := b.data
+	if runtime.GOOS == "darwin" {
+		trashAt = b.home
+	}
+	landed := trashedCopy(t, trashAt, cache)
+	if held := directoryMode(t, landed); held != before {
+		t.Errorf("trashed directory mode is %#o, stat before the Clean reported %#o", held, before)
+	}
+	gotNote, err := os.ReadFile(filepath.Join(landed, "index-v5", "a"))
+	if err != nil || string(gotNote) != string(body) {
+		t.Errorf("the trashed cache is %q, %v", gotNote, err)
+	}
+
+	trashDir := filepath.Join(b.data, "Trash")
+	if runtime.GOOS == "darwin" {
+		trashDir = filepath.Join(b.home, ".Trash")
+	}
+	if err := trash.In(trashDir).Restore(filepath.Dir(cache), cache); err != nil {
+		t.Fatal(err)
+	}
+	if after := directoryMode(t, cache); after != before {
+		t.Errorf("restored mode is %#o, stat before the Clean reported %#o", after, before)
+	}
+	gotNote, err = os.ReadFile(note)
+	if err != nil || string(gotNote) != string(body) {
+		t.Errorf("restored cache is %q, %v", gotNote, err)
+	}
+}
+
 func TestCleanMovesThePlanAndNothingElse(t *testing.T) {
 	if !movesToTrash() {
 		t.Skip("this operating system has no trash yet, so a Clean removes nothing")

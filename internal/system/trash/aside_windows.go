@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 )
@@ -20,7 +22,7 @@ func nameTaken(err error) bool {
 	return errors.Is(err, os.ErrExist)
 }
 
-func mkdirIn(root, dir, name string) error {
+func mkdirIn(root, dir, name string, _ os.FileMode) error {
 	parent, err := openBeneath(dir, root, destAccess)
 	if err != nil {
 		return err
@@ -28,6 +30,66 @@ func mkdirIn(root, dir, name string) error {
 	defer func() { _ = syscall.CloseHandle(parent) }()
 	if err := mkdirRelative(parent, name); err != nil {
 		return &os.PathError{Op: "mkdir", Path: name, Err: err}
+	}
+	return nil
+}
+
+var setFileInformationByHandle = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileInformationByHandle")
+
+const fileBasicInfo = 0
+
+func setModeIn(root, dir, name string, mode os.FileMode) error {
+	if mode.Perm()&0o200 != 0 {
+		return nil
+	}
+	parent, err := openBeneath(dir, root, parentAccess)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(parent) }()
+	h, err := openRelative(parent, name, fileReadAttributes|fileWriteAttributes|synchronize, dirOptions)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	rep, err := handleIsReparse(h)
+	if err != nil {
+		return err
+	}
+	if rep {
+		return &os.PathError{Op: "chmod", Path: name, Err: errors.New("it is a Link")}
+	}
+	info, err := handleInfo(h)
+	if err != nil {
+		return err
+	}
+	if info.FileAttributes&syscall.FILE_ATTRIBUTE_READONLY != 0 {
+		return nil
+	}
+	if err := setReadOnly(h, info.FileAttributes|syscall.FILE_ATTRIBUTE_READONLY); err != nil {
+		return &os.PathError{Op: "chmod", Path: name, Err: err}
+	}
+	return nil
+}
+
+func setReadOnly(h syscall.Handle, attr uint32) error {
+	info := struct {
+		creation   int64
+		access     int64
+		write      int64
+		change     int64
+		attributes uint32
+		_          uint32
+	}{attributes: attr}
+	r, _, err := setFileInformationByHandle.Call(
+		uintptr(h),
+		fileBasicInfo,
+		uintptr(unsafe.Pointer(&info)),
+		uintptr(unsafe.Sizeof(info)),
+	)
+	runtime.KeepAlive(&info)
+	if r == 0 {
+		return err
 	}
 	return nil
 }

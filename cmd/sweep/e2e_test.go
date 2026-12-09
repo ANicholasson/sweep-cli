@@ -120,6 +120,15 @@ func du(t *testing.T, path string) int64 {
 	return blocks * 512
 }
 
+func directoryMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+}
+
 // settled gives du for a path once two readings around measure agree, so a
 // file system still placing a new file's blocks cannot make a right Size
 // look wrong, or a wrong one look right.
