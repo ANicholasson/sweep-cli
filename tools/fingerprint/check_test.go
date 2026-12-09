@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const realText = `Real design.
+const twostepText = `Two-step model.
 The Fingerprint rule does not hold.
 A Candidate that changed since the Plan was removed.
 
@@ -38,7 +38,7 @@ the other actor changes the Candidate
 Delete
 `
 
-const fixedText = `Chosen fix.
+const renameAsideText = `Rename-aside model.
 The Fingerprint rule holds.
 A Candidate that changed since the Plan is never removed.
 Rename the Candidate aside inside its Root, re-check that moved tree, then remove it or move it back.
@@ -47,9 +47,16 @@ A changed Candidate is moved back.
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 `
 
-func TestRealDesign(t *testing.T) {
+func TestRenameAsideDefault(t *testing.T) {
 	code, text := run(nil)
-	if code != 1 || text != realText {
+	if code != 0 || text != renameAsideText {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+}
+
+func TestTwoStep(t *testing.T) {
+	code, text := run([]string{"-twostep"})
+	if code != 1 || text != twostepText {
 		t.Fatalf("exit %d\n%s", code, text)
 	}
 }
@@ -64,14 +71,7 @@ func TestBrokenVariant(t *testing.T) {
 	}
 }
 
-func TestChosenFix(t *testing.T) {
-	code, text := run([]string{"-fixed"})
-	if code != 0 || text != fixedText {
-		t.Fatalf("exit %d\n%s", code, text)
-	}
-}
-
-func TestARecheckThatPassesAChangedTreeFailsTheFix(t *testing.T) {
+func TestARecheckThatPassesAChangedTreeFails(t *testing.T) {
 	saved := movedTreeRecheck
 	t.Cleanup(func() { movedTreeRecheck = saved })
 	movedTreeRecheck = func(from candidate) []step {
@@ -82,8 +82,8 @@ func TestARecheckThatPassesAChangedTreeFailsTheFix(t *testing.T) {
 		return out
 	}
 
-	code, text := run([]string{"-fixed"})
-	const want = `Chosen fix.
+	code, text := run(nil)
+	const want = `Rename-aside model.
 The Fingerprint rule does not hold.
 A Candidate that changed since the Plan was removed.
 
@@ -108,7 +108,8 @@ Delete
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
-		{"-broken", "-fixed"},
+		{"-broken", "-twostep"},
+		{"-fixed"},
 		{"elsewhere"},
 		{"-nope"},
 	} {
@@ -125,7 +126,7 @@ func TestResultRecordsTheCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
-	for _, part := range []string{realText, brokenText, fixedText} {
+	for _, part := range []string{renameAsideText, twostepText, brokenText} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("result.md does not record:\n%s", part)
 		}

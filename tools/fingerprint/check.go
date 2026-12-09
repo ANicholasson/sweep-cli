@@ -52,11 +52,11 @@ func (how removal) word() string {
 func (d design) title() string {
 	switch d {
 	case recheckThenTake:
-		return "Real design."
+		return "Two-step model."
 	case noRecheck:
 		return "Broken variant."
 	case renameAside:
-		return "Chosen fix."
+		return "Rename-aside model."
 	default:
 		panic(d)
 	}
@@ -78,11 +78,11 @@ type step struct {
 	candidate candidate
 }
 
-// pathOpen reports whether the other actor can still change the tree a
-// later removal would take. After the chosen fix renames the Candidate
-// aside, a change to the original path is not a change to that tree.
-func pathOpen(d design, from candidate) bool {
-	if from.phase.taken() || from.phase == aside {
+func actorCanChange(d design, from candidate) bool {
+	if from.phase.taken() {
+		return false
+	}
+	if from.phase == aside {
 		return false
 	}
 	if from.phase == rechecked && d == renameAside {
@@ -93,7 +93,7 @@ func pathOpen(d design, from candidate) bool {
 
 func steps(d design, how removal, from candidate) []step {
 	var out []step
-	if pathOpen(d, from) {
+	if actorCanChange(d, from) {
 		if from.unmatched {
 			out = append(out, step{actBack, candidate{phase: from.phase, unmatched: false}})
 		} else {
