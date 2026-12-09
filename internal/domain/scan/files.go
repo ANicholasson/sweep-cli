@@ -60,6 +60,10 @@ type Space struct {
 	// File is the same for every hard link to one file and differs between
 	// two files. It is never the zero FileID.
 	File FileID
+	// Links is how many directory entries name this file. Every hard link
+	// to one file reports the same number, and a path that exists reports
+	// at least one.
+	Links int
 }
 
 // FileID tells one file from another on one machine.

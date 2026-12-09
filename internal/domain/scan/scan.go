@@ -405,12 +405,14 @@ func (s *scanner) candidate(root string, dir Entry, r recogniser, project string
 			return
 		}
 	}
+	size, held := s.size(root, dir.Path, space)
 	s.found = append(s.found, found{space.File, domain.Candidate{
-		Path:      dir.Path,
-		Size:      s.size(root, dir.Path, space),
-		Ecosystem: r.ecosystem,
-		Rule:      r.rule,
-		Project:   project,
+		Path:          dir.Path,
+		Size:          size,
+		Ecosystem:     r.ecosystem,
+		Rule:          r.rule,
+		Project:       project,
+		HeldElsewhere: held,
 	}})
 }
 
@@ -555,14 +557,21 @@ func (s *scanner) noteUnread(path string, err error) {
 	s.unread(path, err)
 }
 
-func (s *scanner) size(root, path string, own Space) domain.Size {
+func (s *scanner) size(root, path string, own Space) (domain.Size, bool) {
 	counted := map[FileID]bool{own.File: true}
+	type fileNames struct {
+		names int
+		links int
+	}
+	files := map[FileID]fileNames{}
 	total := own.Bytes
+	read := true
 	var add func(dir string)
 	add = func(dir string) {
 		entries, err := s.files.List(dir)
 		if err != nil {
 			s.missed(dir, err)
+			read = false
 			return
 		}
 		for _, e := range entries {
@@ -572,7 +581,14 @@ func (s *scanner) size(root, path string, own Space) domain.Size {
 			space, err := s.files.Space(e.Path)
 			if err != nil {
 				s.missed(e.Path, err)
+				read = false
 				continue
+			}
+			if e.Is == File {
+				got := files[space.File]
+				got.names++
+				got.links = space.Links
+				files[space.File] = got
 			}
 			if counted[space.File] {
 				continue
@@ -586,7 +602,16 @@ func (s *scanner) size(root, path string, own Space) domain.Size {
 		}
 	}
 	add(path)
-	return domain.Size(total)
+	held := false
+	if read {
+		for _, got := range files {
+			if got.links > got.names {
+				held = true
+				break
+			}
+		}
+	}
+	return domain.Size(total), held
 }
 
 func (s *scanner) unread(path string, err error) {

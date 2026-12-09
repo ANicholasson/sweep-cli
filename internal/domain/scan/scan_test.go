@@ -59,6 +59,46 @@ func TestSizeCountsEachDirectoryAndEachHardLinkedFileOnce(t *testing.T) {
 	if len(got.Candidates) != 1 || got.Candidates[0].Size != want {
 		t.Errorf("Candidates = %+v, want one of Size %d", got.Candidates, want)
 	}
+	if got.Candidates[0].HeldElsewhere {
+		t.Error("both names are inside the Candidate, and the Scan says the Size is held elsewhere")
+	}
+}
+
+func TestAHardLinkOutsideTheCandidateMarksTheSize(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"app/package.json":           sweeptest.File{Bytes: 1},
+		"app/keep/LICENSE":           sweeptest.File{Bytes: 64 << 10},
+		"app/node_modules/a/LICENSE": sweeptest.HardLink{To: "app/keep/LICENSE"},
+	})
+
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, []domain.Root{sweeptest.Top}, []domain.Ecosystem{web}, scanNow, defaultSettings)
+
+	nodeModules := domain.Size(sweeptest.DirSpace)
+	nestedDir := domain.Size(sweeptest.DirSpace)
+	license := domain.Size(64 << 10)
+	want := nodeModules + nestedDir + license
+	if len(got.Candidates) != 1 || got.Candidates[0].Size != want || !got.Candidates[0].HeldElsewhere {
+		t.Errorf("Candidates = %+v, want one of Size %d held elsewhere", got.Candidates, want)
+	}
+}
+
+func TestAnUnreadDirectoryDoesNotCallASizeHeldElsewhere(t *testing.T) {
+	denied := errors.New("permission denied")
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"app/package.json":                 sweeptest.File{Bytes: 1},
+		"app/node_modules/a/note.txt":      sweeptest.File{Bytes: 64 << 10},
+		"app/node_modules/sealed/note.txt": sweeptest.HardLink{To: "app/node_modules/a/note.txt"},
+	})
+	files.Unreadable("app/node_modules/sealed", denied)
+
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, []domain.Root{sweeptest.Top}, []domain.Ecosystem{web}, scanNow, defaultSettings)
+
+	if len(got.Candidates) != 1 || got.Candidates[0].HeldElsewhere {
+		t.Errorf("Candidates = %+v, want the Candidate and no held-elsewhere mark", got.Candidates)
+	}
+	if len(got.Unreadable) != 1 || got.Unreadable[0].Path != sweeptest.Top+"/app/node_modules/sealed" {
+		t.Errorf("Unreadable = %+v, want the sealed directory", got.Unreadable)
+	}
 }
 
 func TestWhatCannotBeReadIsReportedOnceAndTheRestIsStillFound(t *testing.T) {

@@ -68,6 +68,7 @@ func (Disk) Space(path string) (scan.Space, error) {
 			Volume: uint64(id.VolumeSerialNumber),
 			File:   uint64(id.FileIndexHigh)<<32 | uint64(id.FileIndexLow),
 		},
+		Links: int(id.NumberOfLinks),
 	}, nil
 }
 

@@ -206,6 +206,55 @@ func TestJSONCarriesTheProjectLastUsedAndStale(t *testing.T) {
 	}
 }
 
+func TestTheTableAndJSONSayWhenASizeIsHeldElsewhere(t *testing.T) {
+	used := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	rule := domain.Rule{Kind: domain.Dependencies, Reason: "It comes back."}
+	result := scan.Result{Roots: []domain.Root{"/work"}, Candidates: []domain.Candidate{
+		{Path: "/work/shared/node_modules", Size: 2048, Project: "/work/shared", LastUsed: used, Rule: rule, HeldElsewhere: true},
+		{Path: "/work/inner/node_modules", Size: 1024, Project: "/work/inner", LastUsed: used, Rule: rule},
+	}}
+
+	var table strings.Builder
+	if err := report.Scan(&table, result, report.Table); err != nil {
+		t.Fatal(err)
+	}
+	text := table.String()
+	const heading = "Held elsewhere, so this Size may be more than a Clean gets back\n"
+	at := strings.Index(text, "\n"+heading)
+	if at < 0 {
+		t.Fatalf("the table is\n%s\nwant the held-elsewhere section", text)
+	}
+	section := text[at+1:]
+	end := strings.Index(section, "\n\n")
+	if end < 0 {
+		end = len(section)
+	}
+	section = section[:end]
+	if !strings.Contains(section, "\n  /work/shared/node_modules") || strings.Contains(section, "/work/inner/node_modules") {
+		t.Errorf("the section is\n%s\nwant only the Candidate whose Size is held elsewhere", section)
+	}
+	if strings.Count(text, heading) != 1 {
+		t.Errorf("the heading appears %d times in\n%s", strings.Count(text, heading), text)
+	}
+
+	var out strings.Builder
+	if err := report.Scan(&out, result, report.JSON); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Candidates []struct {
+			Path          string
+			HeldElsewhere bool `json:"held_elsewhere"`
+		}
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Candidates) != 2 || !got.Candidates[0].HeldElsewhere || got.Candidates[1].HeldElsewhere {
+		t.Errorf("candidates = %+v, want held elsewhere only on /work/shared/node_modules", got.Candidates)
+	}
+}
+
 func TestDockerDataIsOneLineAndNotACandidate(t *testing.T) {
 	result := scan.Result{
 		Roots: []domain.Root{"/work"},

@@ -27,14 +27,15 @@ type scanJSON struct {
 	Roots         []string `json:"roots"`
 	Added         []string `json:"added"`
 	Candidates    []struct {
-		Path      string    `json:"path"`
-		Size      int64     `json:"size"`
-		Kind      string    `json:"kind"`
-		Ecosystem string    `json:"ecosystem"`
-		Reason    string    `json:"reason"`
-		Project   string    `json:"project"`
-		LastUsed  time.Time `json:"last_used"`
-		Stale     bool      `json:"stale"`
+		Path          string    `json:"path"`
+		Size          int64     `json:"size"`
+		Kind          string    `json:"kind"`
+		Ecosystem     string    `json:"ecosystem"`
+		Reason        string    `json:"reason"`
+		Project       string    `json:"project"`
+		LastUsed      time.Time `json:"last_used"`
+		Stale         bool      `json:"stale"`
+		HeldElsewhere bool      `json:"held_elsewhere"`
 	} `json:"candidates"`
 	Unreadable []struct {
 		Path  string `json:"path"`

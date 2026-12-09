@@ -25,6 +25,7 @@ Preconditions:
 - **Size in the row.** Compare the row's Size with `du`. The row's value, such as `92.0 KiB`, is within 5% of one unit of the `du` bytes divided by 1024 (sizes under 1 KiB print as exact bytes, such as `512 B`).
 - **Nothing outside the Root.** The table has no row under `$RUN/fixture/outside`.
 - **Empty.** Scan a directory with no Candidate and Shared caches off. Run `"$H" run "$RUN" scan-table/empty -- scan --no-shared-caches projects/web-app/src`. Exit status `0`. stdout is `Configuration`, `none`, a blank line, `Roots`, the Root, a blank line, `No Candidates.`, a blank line, and one `Docker data` line. There is no `SIZE` header. Without the flag the npm cache is still listed; that is [Shared caches](./scan-shared-caches.md).
+- **Held elsewhere.** The Fixture's hard-linked pairs sit inside their Candidates. stdout from `scan-table/rows` has no line `Held elsewhere, so this Size may be more than a Clean gets back`.
 - **Unchanged.** For both steps, `fixture-changes.txt` is empty and the helper printed `the Fixture is unchanged`.
 
 ## Gotchas
