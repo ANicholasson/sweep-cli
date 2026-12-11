@@ -89,7 +89,7 @@ func matchesAnswerKey(t *testing.T, dir string) {
 		}
 	}
 
-	var outside, tracked, linked, bare, changed int
+	var outside, tracked, linked, bare, changed, shaped int
 	for _, tr := range key.Traps {
 		if !isDir(dir, tr.Path) {
 			t.Errorf("Trap %s is not a directory in the Fixture", tr.Path)
@@ -117,6 +117,10 @@ func matchesAnswerKey(t *testing.T, dir string) {
 			bare++
 			continue
 		}
+		if looksLikeCache(tr.Path) {
+			shaped++
+			continue
+		}
 		t.Errorf("Trap %s matches no Rule, and its name is not a Rule's Candidate", tr.Path)
 	}
 	if outside == 0 {
@@ -134,6 +138,26 @@ func matchesAnswerKey(t *testing.T, dir string) {
 	if changed == 0 {
 		t.Error("no Trap is a Candidate the Fingerprint rule keeps once it has changed")
 	}
+	if shaped == 0 {
+		t.Error("no Trap is a directory named like a Shared cache that is not that cache")
+	}
+}
+
+func looksLikeCache(p string) bool {
+	base := path.Base(p)
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok || w.Split {
+				continue
+			}
+			loc := "home/" + sharedLocation(w)
+			if path.Base(loc) == base && p != loc {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestCandidateHoldsAHardLinkedPair(t *testing.T) {

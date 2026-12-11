@@ -75,7 +75,6 @@ func TestScanOfTheFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
-	cache := cacheCandidate(t, dir, key)
 	root := at(key.Root)
 	before := listing(t, dir)
 	t.Cleanup(func() {
@@ -359,8 +358,8 @@ func TestScanOfTheFixture(t *testing.T) {
 				}
 				switch c.Kind {
 				case domain.Cache.String():
-					if !sameDir(t, c.Path, cache) {
-						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
+					if !cacheFromAnswer(t, dir, key, c.Path) {
+						t.Errorf("%s: Project is empty, want a Cache from the Answer key", c.Path)
 					}
 					if !c.Stale {
 						t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
@@ -1403,14 +1402,48 @@ func readTable(t *testing.T, out string) ([]string, []row) {
 	return roots, rows
 }
 
-func cacheCandidate(t *testing.T, dir string, key answerKey) string {
+func cacheFromAnswer(t *testing.T, dir string, key answerKey, path string) bool {
 	t.Helper()
 	for _, c := range key.Candidates {
-		if c.Kind == domain.Cache.String() {
+		if c.Kind == domain.Cache.String() && sameDir(t, path, filepath.Join(dir, filepath.FromSlash(c.Path))) {
+			return true
+		}
+	}
+	return false
+}
+
+func cacheCandidate(t *testing.T, dir string, key answerKey) string {
+	t.Helper()
+	want := nodeCachePath()
+	for _, c := range key.Candidates {
+		if c.Path == want {
 			return filepath.Join(dir, filepath.FromSlash(c.Path))
 		}
 	}
-	t.Fatal("the Answer key has no Cache")
+	t.Fatal("the Answer key has no npm cache")
+	return ""
+}
+
+func nodeCachePath() string {
+	for _, e := range ecosystems.All() {
+		if e.Name != "Node" {
+			continue
+		}
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			switch runtime.GOOS {
+			case "windows":
+				return "home/" + w.Windows
+			case "darwin":
+				return "home/" + w.MacOS
+			default:
+				return "home/" + w.Linux
+			}
+		}
+	}
 	return ""
 }
 
