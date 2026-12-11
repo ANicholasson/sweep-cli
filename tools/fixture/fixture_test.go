@@ -77,7 +77,7 @@ func matchesAnswerKey(t *testing.T, dir string) {
 			t.Errorf("Candidate %s is not a directory in the Fixture", c.Path)
 			continue
 		}
-		if !beneath(c.Path, key.Root) && c.Path != npmCachePath() {
+		if !beneath(c.Path, key.Root) && !inSharedCache(c.Path) {
 			t.Errorf("Candidate %s is outside the Root %s", c.Path, key.Root)
 		}
 		kind, ok := recognised(dir, c.Path)
@@ -282,7 +282,14 @@ func recognised(dir, p string) (string, bool) {
 					return r.Kind.String(), true
 				}
 			case domain.InSharedCache:
-				if p == npmCachePath() && sharedLocation(w) == strings.TrimPrefix(p, "home/") {
+				loc := "home/" + sharedLocation(w)
+				if w.Split {
+					if path.Dir(p) == loc {
+						return r.Kind.String(), true
+					}
+					continue
+				}
+				if p == loc {
 					return r.Kind.String(), true
 				}
 			case domain.LinkedWorktree:
@@ -294,6 +301,22 @@ func recognised(dir, p string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func inSharedCache(p string) bool {
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			loc := "home/" + sharedLocation(w)
+			if p == loc || strings.HasPrefix(p, loc+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sharedLocation(w domain.InSharedCache) string {

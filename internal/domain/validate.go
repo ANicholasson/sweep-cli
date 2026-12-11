@@ -53,6 +53,12 @@ func Validate(ecosystems []Ecosystem) error {
 				if w.Linux == "" && w.MacOS == "" && w.Windows == "" {
 					fail("has no Shared cache location on any operating system")
 				}
+				if w.Prefix != "" && !w.Split {
+					fail("names a prefix but does not split the cache")
+				}
+				if w.Prefix != "" && !oneName(w.Prefix) {
+					fail(fmt.Sprintf("has prefix %q, which is not one name", w.Prefix))
+				}
 				for _, c := range []sharedCache{{"Linux", w.Linux, at}, {"MacOS", w.MacOS, at}, {"Windows", w.Windows, at}} {
 					if c.location == "" {
 						continue

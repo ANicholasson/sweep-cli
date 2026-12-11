@@ -33,6 +33,9 @@ type InSharedCache struct {
 	// Split makes each entry directly inside the cache its own Candidate.
 	// Unset, the whole cache is one Candidate.
 	Split bool
+	// Prefix, when set with Split, keeps a direct entry only when it is a
+	// directory whose name begins with Prefix.
+	Prefix string
 }
 
 // LinkedWorktree finds a linked git worktree. The repository's main

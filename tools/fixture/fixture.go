@@ -142,6 +142,25 @@ func npmCache() []entry {
 	}
 }
 
+func modelCachePath() string {
+	return "home/.cache/huggingface/hub"
+}
+
+func modelCache() []entry {
+	one := modelCachePath() + "/models--fake--one"
+	two := modelCachePath() + "/models--fake--two"
+	blob := one + "/blobs/aaa"
+	return []entry{
+		{blob, file("synthetic model\n")},
+		{one + "/blobs/aaa-again", hardLink(blob)},
+		{two + "/blobs/aaa", hardLink(blob)},
+		{two + "/blobs/aaa-again", hardLink(blob)},
+		{modelCachePath() + "/.locks/lock", file("synthetic lock\n")},
+		{modelCachePath() + "/version.txt", file("1\n")},
+		{modelCachePath() + "/datasets--fake--set/note", file("synthetic dataset\n")},
+	}
+}
+
 // ignored is written before the commit. The repository's gitignore names it,
 // so git add leaves it out and the Git rule does not keep it.
 var ignored = []entry{
@@ -192,6 +211,8 @@ var key = answerKey{
 		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
 		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
+		{Path: modelCachePath() + "/models--fake--one", Kind: domain.Models.String()},
+		{Path: modelCachePath() + "/models--fake--two", Kind: domain.Models.String()},
 	},
 	Traps: []trap{
 		{Path: "projects/tracked-app/node_modules", Reason: "Git tracks its files, so the Git rule keeps it."},
@@ -273,7 +294,7 @@ func fill(dir string) error {
 			return err
 		}
 	}
-	for _, e := range npmCache() {
+	for _, e := range append(npmCache(), modelCache()...) {
 		if err := writeEntry(dir, e); err != nil {
 			return err
 		}
@@ -308,8 +329,16 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	cache := filepath.Join(dir, filepath.FromSlash(npmCachePath()))
-	return filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
+	for _, rel := range []string{npmCachePath(), modelCachePath()} {
+		if err := stampTree(filepath.Join(dir, filepath.FromSlash(rel)), old); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func stampTree(root string, old time.Time) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
