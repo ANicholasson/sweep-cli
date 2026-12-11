@@ -84,6 +84,7 @@ type Settings struct {
 // this operating system as a Root, after the Roots the caller gave. When
 // Split is unset, that directory is one Candidate. When Split is set, each
 // entry directly inside it is a Candidate and the directory itself is not.
+// A Prefix keeps only a directory whose name begins with that prefix.
 // A Link is not a Candidate and is not followed. A location that is not
 // inside Home is not added, which the Scan checks when it would add the
 // Root. A missing directory is not added. A Shared cache is not walked for
@@ -290,6 +291,9 @@ func (s *scanner) shared(root, path string, c placed) {
 	}
 	for _, e := range entries {
 		if e.Is != Dir && e.Is != File {
+			continue
+		}
+		if w.Prefix != "" && (e.Is != Dir || !strings.HasPrefix(e.Name, w.Prefix)) {
 			continue
 		}
 		if s.ignored(e.Path) || !safety.Beneath(root, e.Path, e.Is == Link) {

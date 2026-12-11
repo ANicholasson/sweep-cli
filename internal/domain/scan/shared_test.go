@@ -350,6 +350,26 @@ func TestGitThatCannotAnswerLeavesASplitEntryOut(t *testing.T) {
 	}
 }
 
+func TestAPrefixKeepsOnlyMatchingDirectories(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"home/cache/models--fake--one/a":   sweeptest.File{Bytes: 8},
+		"home/cache/datasets--fake--set/a": sweeptest.File{Bytes: 8},
+		"home/cache/.locks/a":              sweeptest.File{Bytes: 8},
+		"home/cache/version.txt":           sweeptest.File{Bytes: 4},
+		"home/cache/models--note":          sweeptest.File{Bytes: 4},
+	})
+	where := splitWhere()
+	where.Prefix = "models--"
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, nil, []domain.Ecosystem{cacheEcosystem(where)}, scanNow, scan.Settings{
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+	})
+	want := sweeptest.Top + "/home/cache/models--fake--one"
+	if len(got.Candidates) != 1 || got.Candidates[0].Path != want {
+		t.Fatalf("candidates = %v, want %s", pathsOf(got.Candidates), want)
+	}
+}
+
 func splitWhere() domain.InSharedCache {
 	return domain.InSharedCache{Linux: "cache", MacOS: "cache", Windows: "cache", Split: true}
 }

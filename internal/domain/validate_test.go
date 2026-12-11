@@ -76,6 +76,8 @@ func TestValidateRefusesWhatBreaksTheModel(t *testing.T) {
 		"a Candidate named ..":              withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: ".."} }),
 		"two Rules finding one Candidate":   {node(), {Name: "Yarn", Rules: node().Rules[:1]}},
 		"a Shared cache on no system":       shared(InSharedCache{}),
+		"a prefix without a split":          shared(InSharedCache{Linux: ".cache/huggingface/hub", Prefix: "models--"}),
+		"a prefix that is a path":           shared(InSharedCache{Linux: ".cache/huggingface/hub", Split: true, Prefix: "models--/x"}),
 		"an absolute location":              shared(InSharedCache{Linux: "/var/cache/npm"}),
 		"a location above home":             shared(InSharedCache{Linux: "../other/.npm"}),
 		"a location that is home":           shared(InSharedCache{Linux: "."}),

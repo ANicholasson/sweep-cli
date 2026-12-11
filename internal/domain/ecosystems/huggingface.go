@@ -14,6 +14,7 @@ func init() {
 					MacOS:   ".cache/huggingface/hub",
 					Windows: ".cache/huggingface/hub",
 					Split:   true,
+					Prefix:  "models--",
 				},
 			},
 		},

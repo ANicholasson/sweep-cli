@@ -155,6 +155,9 @@ func modelCache() []entry {
 		{one + "/blobs/aaa-again", hardLink(blob)},
 		{two + "/blobs/aaa", hardLink(blob)},
 		{two + "/blobs/aaa-again", hardLink(blob)},
+		{modelCachePath() + "/.locks/lock", file("synthetic lock\n")},
+		{modelCachePath() + "/version.txt", file("1\n")},
+		{modelCachePath() + "/datasets--fake--set/note", file("synthetic dataset\n")},
 	}
 }
 

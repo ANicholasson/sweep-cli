@@ -45,6 +45,15 @@ func TestHuggingFaceModelsStayOutOfTheDefaultPick(t *testing.T) {
 		if sameDir(t, c.Path, hub) {
 			t.Errorf("the cache directory is a Candidate: %s", c.Path)
 		}
+		for _, skip := range []string{
+			filepath.Join(hub, ".locks"),
+			filepath.Join(hub, "version.txt"),
+			filepath.Join(hub, "datasets--fake--set"),
+		} {
+			if sameDir(t, c.Path, skip) || c.Path == skip {
+				t.Errorf("listed %s, which is not a model directory", c.Path)
+			}
+		}
 		if sameDir(t, c.Path, npm) {
 			npmWhole = true
 			if c.Kind != domain.Cache.String() || c.Ecosystem != "Node" {
