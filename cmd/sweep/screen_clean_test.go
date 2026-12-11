@@ -313,20 +313,14 @@ func TestTheScreenReturnsToTheListWhenThePlanCannotBeRecorded(t *testing.T) {
 
 func answerCache(t *testing.T, key answerKey, at func(string) string) string {
 	t.Helper()
-	var rel string
+	want := nodeCachePath()
 	for _, c := range key.Candidates {
-		if c.Kind != "Cache" {
-			continue
+		if c.Path == want {
+			return at(c.Path)
 		}
-		if rel != "" {
-			t.Fatalf("Cache Candidates: %s and %s", rel, c.Path)
-		}
-		rel = c.Path
 	}
-	if rel == "" {
-		t.Fatal("the Answer key has no Cache")
-	}
-	return at(rel)
+	t.Fatal("the Answer key has no npm cache")
+	return ""
 }
 
 func listedIn(t *testing.T, path string, want []string) bool {

@@ -111,8 +111,12 @@ each known Shared cache, starting with the npm cache, as a Root inside
 the home directory and lists it in its own group. A Shared cache is one
 Candidate, unless its Rule splits it: then each entry directly inside it
 is a Candidate and the cache directory is not, and nothing inside an
-entry is a Candidate either. The npm cache is one Candidate. The
-Hugging Face hub at `.cache/huggingface/hub` inside the home directory
+entry is a Candidate either. The npm cache is one Candidate. The pnpm
+store is one Candidate of the pnpm Ecosystem, at `.local/share/pnpm/store`
+inside the home directory on Linux, `Library/pnpm/store` on macOS, and
+`AppData/Local/pnpm/store` on Windows. sweep does not read a configured
+store path. The Hugging Face hub at `.cache/huggingface/hub` inside the
+home directory
 is split, so each directory named `models--*` directly inside it is a
 Candidate of Kind Models. Any other entry there is not, and the hub
 directory is not. Off, a Scan looks only

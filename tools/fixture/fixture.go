@@ -121,6 +121,7 @@ var committed = []entry{
 	{"projects/rust-app/target/debug/deps/lib-again.rlib", hardLink("projects/rust-app/target/debug/deps/lib.rlib")},
 
 	{"projects/plain/target/note.txt", file("not a crate\n")},
+	{"projects/plain/store/v3/files/aa", file("synthetic pnpm store\n")},
 
 	{"projects/work-app/note.txt", file("note\n")},
 	{"projects/work-app/note-again.txt", file("note\n")},
@@ -139,6 +140,25 @@ func npmCache() []entry {
 	return []entry{
 		{cache + "/index-v5/a", file("synthetic npm cache\n")},
 		{cache + "/index-v5/b", hardLink(cache + "/index-v5/a")},
+	}
+}
+
+func pnpmStorePath() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "home/AppData/Local/pnpm/store"
+	case "darwin":
+		return "home/Library/pnpm/store"
+	default:
+		return "home/.local/share/pnpm/store"
+	}
+}
+
+func pnpmStore() []entry {
+	store := pnpmStorePath()
+	return []entry{
+		{store + "/v3/files/aa", file("synthetic pnpm store\n")},
+		{store + "/v3/files/aa-again", hardLink(store + "/v3/files/aa")},
 	}
 }
 
@@ -211,6 +231,7 @@ var key = answerKey{
 		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
 		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
+		{Path: pnpmStorePath(), Kind: domain.Cache.String()},
 		{Path: modelCachePath() + "/models--fake--one", Kind: domain.Models.String()},
 		{Path: modelCachePath() + "/models--fake--two", Kind: domain.Models.String()},
 	},
@@ -219,6 +240,7 @@ var key = answerKey{
 		{Path: "outside/stray-app/node_modules", Reason: "It is outside every Root, so the Root rule keeps it."},
 		{Path: "projects/linked-app/through/node_modules", Reason: "It is reached through a Link, so the Root rule keeps it."},
 		{Path: "projects/plain/target", Reason: "No Cargo.toml sits beside it, so it is not a Candidate."},
+		{Path: "projects/plain/store", Reason: "It only looks like the pnpm store, so it is not a Candidate."},
 		{Path: "projects/shifted-app/node_modules", Reason: "It is changed between the Plan and the Clean, so the Fingerprint rule keeps it."},
 		{Path: "projects/work-app/dirty", Reason: "It has an uncommitted change, so it is not a Candidate."},
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
@@ -294,7 +316,7 @@ func fill(dir string) error {
 			return err
 		}
 	}
-	for _, e := range append(npmCache(), modelCache()...) {
+	for _, e := range slices.Concat(npmCache(), modelCache(), pnpmStore()) {
 		if err := writeEntry(dir, e); err != nil {
 			return err
 		}
@@ -329,7 +351,7 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	for _, rel := range []string{npmCachePath(), modelCachePath()} {
+	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath()} {
 		if err := stampTree(filepath.Join(dir, filepath.FromSlash(rel)), old); err != nil {
 			return err
 		}
