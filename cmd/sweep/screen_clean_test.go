@@ -315,16 +315,16 @@ func answerCache(t *testing.T, key answerKey, at func(string) string) string {
 	t.Helper()
 	var rel string
 	for _, c := range key.Candidates {
-		if strings.HasPrefix(c.Path, key.Root+"/") {
+		if c.Kind != "Cache" {
 			continue
 		}
 		if rel != "" {
-			t.Fatalf("Candidates outside the Root: %s and %s", rel, c.Path)
+			t.Fatalf("Cache Candidates: %s and %s", rel, c.Path)
 		}
 		rel = c.Path
 	}
 	if rel == "" {
-		t.Fatal("the Answer key has no Shared cache")
+		t.Fatal("the Answer key has no Cache")
 	}
 	return at(rel)
 }

@@ -31,8 +31,9 @@ func TestTheNpmCacheIsASharedCache(t *testing.T) {
 		t.Fatalf("exit status %d, stderr %q", got.status, got.stderr)
 	}
 	out := decode(t, got)
-	if len(out.Added) != 1 || !sameDir(t, out.Added[0], cache) {
-		t.Fatalf("added = %v, want %s", out.Added, cache)
+	wantAdded := sharedCacheRoots(t, dir)
+	if len(out.Added) != len(wantAdded) || !sameDir(t, out.Added[0], cache) {
+		t.Fatalf("added = %v, want %v", out.Added, wantAdded)
 	}
 	var found bool
 	for _, c := range out.Candidates {
@@ -85,9 +86,22 @@ func TestTheNpmCacheIsASharedCache(t *testing.T) {
 		t.Fatalf("exit status %d, stderr %q", elsewhere.status, elsewhere.stderr)
 	}
 	away := decode(t, elsewhere)
-	if len(away.Candidates) != 1 || !sameDir(t, away.Candidates[0].Path, cache) {
-		t.Errorf("candidates = %+v, want the npm cache even when the Root holds nothing", away.Candidates)
+	if len(away.Candidates) != len(key.Candidates)-countUnder(key, key.Root) {
+		t.Errorf("candidates = %+v, want the Shared caches and not the Candidates beneath %s", away.Candidates, key.Root)
 	}
+	if listedCache(t, away, cache) != 1 {
+		t.Errorf("the npm cache is not listed once when the Root holds nothing\n%s", elsewhere.stdout)
+	}
+}
+
+func countUnder(key answerKey, root string) int {
+	n := 0
+	for _, c := range key.Candidates {
+		if strings.HasPrefix(c.Path, root+"/") {
+			n++
+		}
+	}
+	return n
 }
 
 func TestTheSharedCachesSettingTurnsThemOff(t *testing.T) {
@@ -353,6 +367,124 @@ func TestAScanRunsWhenTheHomeDirectoryIsUnknown(t *testing.T) {
 	if len(out.Candidates) != 1 || !sameDir(t, out.Candidates[0].Path, filepath.Join(top, "app", "node_modules")) {
 		t.Errorf("candidates = %+v, want app/node_modules", out.Candidates)
 	}
+}
+
+func TestASplitSharedCacheListsEachEntry(t *testing.T) {
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.home = filepath.Join(dir, "home")
+	b.config = t.TempDir()
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	root := at(key.Root)
+	var entries []string
+	for _, c := range key.Candidates {
+		if c.Kind == "Models" {
+			entries = append(entries, at(c.Path))
+		}
+	}
+	if len(entries) != 2 {
+		t.Fatalf("model entries = %v, want two", entries)
+	}
+	cacheDir := filepath.Dir(entries[0])
+	if !sameDir(t, cacheDir, filepath.Dir(entries[1])) {
+		t.Fatalf("entries %v are not in one cache", entries)
+	}
+	before := listing(t, dir)
+	t.Cleanup(func() {
+		for _, d := range differences(before, listing(t, dir)) {
+			t.Errorf("the Fixture changed: %s", d)
+		}
+	})
+
+	got := b.run(t, dir, "scan", "--json", root)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", got.status, got.stderr)
+	}
+	out := decode(t, got)
+	if listedCache(t, out, cacheDir) != 0 {
+		t.Fatalf("the cache directory is a Candidate\n%s", got.stdout)
+	}
+	var added bool
+	for _, r := range out.Added {
+		if sameDir(t, r, cacheDir) {
+			added = true
+		}
+	}
+	if !added {
+		t.Errorf("added = %v, want %s", out.Added, cacheDir)
+	}
+	seen := map[string]bool{}
+	var order []string
+	for _, c := range out.Candidates {
+		if !sameDir(t, filepath.Dir(c.Path), cacheDir) {
+			if strings.HasPrefix(c.Path, cacheDir+string(filepath.Separator)) {
+				t.Errorf("%s is inside an entry", c.Path)
+			}
+			continue
+		}
+		seen[c.Path] = true
+		order = append(order, c.Path)
+		if c.Kind != "Models" || c.Ecosystem != "Models" || c.Project != "" || !strings.HasSuffix(c.Reason, ".") || !c.Stale {
+			t.Errorf("entry = %+v, want a Stale Models Candidate with no Project", c)
+		}
+		onDisk := du(t, c.Path)
+		if c.Size != onDisk {
+			t.Errorf("%s: Size = %d, and du -s gives %d", c.Path, c.Size, onDisk)
+		}
+	}
+	if len(seen) != len(entries) {
+		t.Fatalf("listed %v, want %v", order, entries)
+	}
+	for _, path := range entries {
+		if !seen[path] {
+			t.Errorf("%s is not listed", path)
+		}
+	}
+	if !lessPath(order[0], order[1]) {
+		t.Errorf("order = %v, want name order", order)
+	}
+
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	planned := decodePlan(t, planPath)
+	for _, path := range entries {
+		if planHolds(t, planned, path) {
+			t.Errorf("the Plan holds %s, and a split entry is not in the default Pick", path)
+		}
+		if !strings.Contains(dry.stdout, path) || !strings.Contains(dry.stdout, "not picked: choose it yourself") {
+			t.Errorf("stdout does not leave %s for the user to choose\n%s", path, dry.stdout)
+		}
+	}
+
+	one := filepath.Join(t.TempDir(), "one.json")
+	named := b.run(t, dir, "clean", "--dry-run", "--plan", one, "--pick", entries[0], root)
+	if named.status != 0 || named.stderr != "" {
+		t.Fatalf("--pick exit %d, stderr %q\n%s", named.status, named.stderr, named.stdout)
+	}
+	picked := decodePlan(t, one)
+	if !planHolds(t, picked, entries[0]) || planHolds(t, picked, entries[1]) || planHolds(t, picked, cacheCandidate(t, dir, key)) {
+		t.Errorf("Plan paths = %v, want %s and not its sibling or the npm cache", planPaths(t, picked), entries[0])
+	}
+
+	both := filepath.Join(t.TempDir(), "both.json")
+	eco := b.run(t, dir, "clean", "--dry-run", "--plan", both, "--pick-caches", "Models", root)
+	if eco.status != 0 || eco.stderr != "" {
+		t.Fatalf("--pick-caches exit %d, stderr %q\n%s", eco.status, eco.stderr, eco.stdout)
+	}
+	models := decodePlan(t, both)
+	if !planHolds(t, models, entries[0]) || !planHolds(t, models, entries[1]) || planHolds(t, models, cacheCandidate(t, dir, key)) {
+		t.Errorf("Plan paths = %v, want both entries and not the npm cache", planPaths(t, models))
+	}
+	if !strings.Contains(eco.stdout, "picked: named with --pick-caches") {
+		t.Errorf("stdout does not say the Ecosystem was named\n%s", eco.stdout)
+	}
+}
+
+func lessPath(a, b string) bool {
+	return filepath.Base(a) < filepath.Base(b)
 }
 
 func listedCache(t *testing.T, out scanJSON, cache string) int {

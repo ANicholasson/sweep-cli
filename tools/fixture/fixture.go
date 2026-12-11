@@ -142,6 +142,25 @@ func npmCache() []entry {
 	}
 }
 
+func modelsCachePath() string {
+	if runtime.GOOS == "windows" {
+		return "home/AppData/Local/models"
+	}
+	return "home/.cache/models"
+}
+
+func modelsCache() []entry {
+	cache := modelsCachePath()
+	return []entry{
+		{cache + "/blue/weight", file("synthetic model\n")},
+		{cache + "/blue/weight-again", hardLink(cache + "/blue/weight")},
+		{cache + "/blue/pkg/package.json", manifest("blue-pkg")},
+		{cache + "/blue/pkg/node_modules/inner/index.js", module("inner")},
+		{cache + "/red/weight", file("synthetic model\n")},
+		{cache + "/red/weight-again", hardLink(cache + "/red/weight")},
+	}
+}
+
 // ignored is written before the commit. The repository's gitignore names it,
 // so git add leaves it out and the Git rule does not keep it.
 var ignored = []entry{
@@ -192,6 +211,8 @@ var key = answerKey{
 		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
 		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
+		{Path: modelsCachePath() + "/blue", Kind: domain.Models.String()},
+		{Path: modelsCachePath() + "/red", Kind: domain.Models.String()},
 	},
 	Traps: []trap{
 		{Path: "projects/tracked-app/node_modules", Reason: "Git tracks its files, so the Git rule keeps it."},
@@ -278,6 +299,11 @@ func fill(dir string) error {
 			return err
 		}
 	}
+	for _, e := range modelsCache() {
+		if err := writeEntry(dir, e); err != nil {
+			return err
+		}
+	}
 	for _, r := range repositories {
 		if err := tracksAll(dir, r); err != nil {
 			return err
@@ -308,13 +334,19 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	cache := filepath.Join(dir, filepath.FromSlash(npmCachePath()))
-	return filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
+	for _, rel := range []string{npmCachePath(), modelsCachePath()} {
+		cache := filepath.Join(dir, filepath.FromSlash(rel))
+		err := filepath.WalkDir(cache, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			return os.Chtimes(p, old, old)
+		})
+		if err != nil {
 			return err
 		}
-		return os.Chtimes(p, old, old)
-	})
+	}
+	return nil
 }
 
 func stampProject(dir, project string, own, inside, accessed time.Time) error {

@@ -217,7 +217,7 @@ func TestScanOfTheFixture(t *testing.T) {
 				{root, candidate},
 			} {
 				out := scan(t, dir, roots...)
-				rootsAre(t, out, withCache(t, roots, cache))
+				rootsAre(t, out, withCache(t, dir, roots))
 				for _, want := range key.Candidates {
 					if n := listed(out, at(want.Path)); n != 1 {
 						t.Errorf("Roots %v: %s is listed %d times, want once", roots, want.Path, n)
@@ -230,7 +230,7 @@ func TestScanOfTheFixture(t *testing.T) {
 
 	t.Run("with no Root the current directory is the Root", func(t *testing.T) {
 		out := scan(t, root)
-		rootsAre(t, out, withCache(t, []string{root}, cache))
+		rootsAre(t, out, withCache(t, dir, []string{root}))
 		for _, want := range key.Candidates {
 			if listed(out, at(want.Path)) != 1 {
 				t.Errorf("%s is not listed once", want.Path)
@@ -243,7 +243,7 @@ func TestScanOfTheFixture(t *testing.T) {
 		if got.status != 0 {
 			t.Fatalf("exit status %d, stderr %q", got.status, got.stderr)
 		}
-		rootsAre(t, decode(t, got), withCache(t, []string{root}, cache))
+		rootsAre(t, decode(t, got), withCache(t, dir, []string{root}))
 	})
 
 	t.Run("the table names the Roots, and each Candidate with its Size, Kind and Reason", func(t *testing.T) {
@@ -253,11 +253,20 @@ func TestScanOfTheFixture(t *testing.T) {
 			t.Fatalf("sweep scan: exit status %d, stderr %q", got.status, got.stderr)
 		}
 		roots, rows := readTable(t, got.stdout)
-		if len(roots) != 2 || !sameDir(t, roots[0], root) || !sameDir(t, roots[1], cache) {
-			t.Errorf("the table names Roots %v, want %s and %s", roots, root, cache)
+		wantRoots := withCache(t, dir, []string{root})
+		if len(roots) != len(wantRoots) {
+			t.Errorf("the table names Roots %v, want %v", roots, wantRoots)
 		}
-		if !strings.Contains(got.stdout, cache+"  added by sweep") {
-			t.Errorf("the table does not mark %s as added by sweep\n%s", cache, got.stdout)
+		for i := range wantRoots {
+			if i >= len(roots) || !sameDir(t, roots[i], wantRoots[i]) {
+				t.Errorf("the table names Roots %v, want %v", roots, wantRoots)
+				break
+			}
+		}
+		for _, added := range sharedCacheRoots(t, dir) {
+			if !strings.Contains(got.stdout, added+"  added by sweep") {
+				t.Errorf("the table does not mark %s as added by sweep\n%s", added, got.stdout)
+			}
 		}
 		if len(rows) != len(out.Candidates) {
 			t.Errorf("the table has %d rows and the JSON %d Candidates", len(rows), len(out.Candidates))
@@ -346,8 +355,8 @@ func TestScanOfTheFixture(t *testing.T) {
 					t.Errorf("%s: Last used = %s, and the newest file inside it is %s", c.Path, c.LastUsed, used)
 				}
 				switch c.Kind {
-				case domain.Cache.String():
-					if !sameDir(t, c.Path, cache) {
+				case domain.Cache.String(), domain.Models.String():
+					if c.Kind == domain.Cache.String() && !sameDir(t, c.Path, cache) {
 						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
 					}
 					if !c.Stale {
@@ -1395,15 +1404,53 @@ func cacheCandidate(t *testing.T, dir string, key answerKey) string {
 	return ""
 }
 
-func withCache(t *testing.T, roots []string, cache string) []string {
+func sharedCacheRoots(t *testing.T, dir string) []string {
 	t.Helper()
-	for _, root := range roots {
-		if sameDir(t, root, cache) {
-			return roots
+	home := filepath.Join(dir, "home")
+	var roots []string
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			var loc string
+			switch runtime.GOOS {
+			case "windows":
+				loc = w.Windows
+			case "darwin", "ios":
+				loc = w.MacOS
+			default:
+				loc = w.Linux
+			}
+			if loc == "" {
+				continue
+			}
+			roots = append(roots, filepath.Join(home, filepath.FromSlash(loc)))
 		}
 	}
+	if len(roots) == 0 {
+		t.Fatal("no Shared cache")
+	}
+	return roots
+}
+
+func withCache(t *testing.T, dir string, roots []string) []string {
+	t.Helper()
 	out := append([]string{}, roots...)
-	return append(out, cache)
+	for _, cache := range sharedCacheRoots(t, dir) {
+		seen := false
+		for _, root := range out {
+			if sameDir(t, root, cache) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, cache)
+		}
+	}
+	return out
 }
 
 func staleKind(t *testing.T, kind, path string, days int) bool {
