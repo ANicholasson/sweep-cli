@@ -80,6 +80,21 @@ func TestASharedCacheIsPickedOnlyWhenNamed(t *testing.T) {
 	})
 }
 
+func TestFingerprintOfAFileIsTheFileItself(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{"note": sweeptest.File{Bytes: 8}})
+	got, err := plan.FingerprintOf(files, sweeptest.Top+"/note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	space, err := files.Space(sweeptest.Top + "/note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != space.File || got.Entries != 0 || got.Size != domain.Size(space.Bytes) {
+		t.Errorf("fingerprint = %+v, want the file, no entries inside it, and %d bytes", got, space.Bytes)
+	}
+}
+
 func TestTheDefaultPickIsStaleCandidatesBeneathTheUsersRoots(t *testing.T) {
 	stale := aged("/app/node_modules", "Node", domain.Rule{Kind: domain.Dependencies, Where: domain.InProject{Manifest: "package.json", Candidate: "node_modules"}})
 	recent := stale

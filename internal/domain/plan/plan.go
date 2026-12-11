@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -255,6 +256,10 @@ func FingerprintOf(files scan.Files, path string) (Fingerprint, error) {
 		return nil
 	}
 	if err := walk(path); err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) && pe.Path == path && errors.Is(err, scan.ErrNotDir) {
+			return Fingerprint{ID: space.File, Entries: 0, Size: domain.Size(space.Bytes), Newest: newest}, nil
+		}
 		return Fingerprint{}, err
 	}
 	return Fingerprint{ID: space.File, Entries: entries, Size: domain.Size(size), Newest: newest}, nil

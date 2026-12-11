@@ -214,7 +214,7 @@ func sameDir(t *testing.T, a, b string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return x.IsDir() && os.SameFile(x, y)
+	return os.SameFile(x, y)
 }
 
 func command(t *testing.T, name string, args ...string) {

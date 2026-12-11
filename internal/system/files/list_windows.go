@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 )
 
 // openDir opens dir without following a Link at the end of the path. A
@@ -33,7 +35,7 @@ func openDir(dir string) (*os.File, error) {
 		return nil, &fs.PathError{Op: "list", Path: dir, Err: errors.New("it is a Link")}
 	case info.FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY == 0:
 		_ = syscall.CloseHandle(h)
-		return nil, &fs.PathError{Op: "list", Path: dir, Err: syscall.ENOTDIR}
+		return nil, &fs.PathError{Op: "list", Path: dir, Err: scan.ErrNotDir}
 	}
 	return os.NewFile(uintptr(h), dir), nil
 }

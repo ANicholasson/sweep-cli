@@ -208,6 +208,13 @@ func TestScanOfTheFixture(t *testing.T) {
 	t.Run("Roots that overlap list each Candidate once and nothing inside one, whatever their order", func(t *testing.T) {
 		for _, c := range key.Candidates {
 			candidate := at(c.Path)
+			info, err := os.Lstat(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.IsDir() {
+				continue
+			}
 			project := filepath.Dir(candidate)
 			for _, roots := range [][]string{
 				{root, root},

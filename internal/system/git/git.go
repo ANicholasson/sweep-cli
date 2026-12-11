@@ -37,6 +37,9 @@ var _ safety.Git = Local{}
 // does not list its tracked files, so State asks each nested repository
 // before it reports Outside or Untracked. A git failure there is Unknown.
 func (l Local) State(path string) safety.State {
+	if regularFile(path) {
+		return l.fileState(path)
+	}
 	state := l.ask(path)
 	switch state {
 	case safety.Tracked, safety.Unknown:
@@ -52,6 +55,23 @@ func (l Local) State(path string) safety.State {
 	return state
 }
 
+func regularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (l Local) fileState(path string) safety.State {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	out, err := l.git(dir, "ls-files", "-z", "--", name)
+	if err == nil {
+		if len(bytes.Trim(out, "\x00")) == 0 {
+			return safety.Untracked
+		}
+		return safety.Tracked
+	}
+	return notRepository(err, dir)
+}
+
 func (l Local) ask(path string) safety.State {
 	out, err := l.git(path, "ls-files", "-z")
 	if err == nil {
@@ -63,6 +83,10 @@ func (l Local) ask(path string) safety.State {
 		}
 		return safety.Tracked
 	}
+	return notRepository(err, path)
+}
+
+func notRepository(err error, path string) safety.State {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 128 && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
 		if present, unchecked := gitAbove(path); present || unchecked {

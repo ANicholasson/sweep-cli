@@ -382,8 +382,8 @@ func TestASplitSharedCacheListsEachEntry(t *testing.T) {
 			entries = append(entries, at(c.Path))
 		}
 	}
-	if len(entries) != 2 {
-		t.Fatalf("model entries = %v, want two", entries)
+	if len(entries) < 2 {
+		t.Fatalf("model entries = %v, want the directories and the file", entries)
 	}
 	cacheDir := filepath.Dir(entries[0])
 	if !sameDir(t, cacheDir, filepath.Dir(entries[1])) {
@@ -440,8 +440,10 @@ func TestASplitSharedCacheListsEachEntry(t *testing.T) {
 			t.Errorf("%s is not listed", path)
 		}
 	}
-	if !lessPath(order[0], order[1]) {
-		t.Errorf("order = %v, want name order", order)
+	for i := 1; i < len(order); i++ {
+		if !lessPath(order[i-1], order[i]) {
+			t.Errorf("order = %v, want name order", order)
+		}
 	}
 
 	planPath := filepath.Join(t.TempDir(), "plan.json")
@@ -465,8 +467,13 @@ func TestASplitSharedCacheListsEachEntry(t *testing.T) {
 		t.Fatalf("--pick exit %d, stderr %q\n%s", named.status, named.stderr, named.stdout)
 	}
 	picked := decodePlan(t, one)
-	if !planHolds(t, picked, entries[0]) || planHolds(t, picked, entries[1]) || planHolds(t, picked, cacheCandidate(t, dir, key)) {
-		t.Errorf("Plan paths = %v, want %s and not its sibling or the npm cache", planPaths(t, picked), entries[0])
+	if !planHolds(t, picked, entries[0]) || planHolds(t, picked, cacheCandidate(t, dir, key)) {
+		t.Errorf("Plan paths = %v, want %s and not the npm cache", planPaths(t, picked), entries[0])
+	}
+	for _, path := range entries[1:] {
+		if planHolds(t, picked, path) {
+			t.Errorf("the Plan holds %s, and --pick named %s", path, entries[0])
+		}
 	}
 
 	both := filepath.Join(t.TempDir(), "both.json")
@@ -475,8 +482,13 @@ func TestASplitSharedCacheListsEachEntry(t *testing.T) {
 		t.Fatalf("--pick-caches exit %d, stderr %q\n%s", eco.status, eco.stderr, eco.stdout)
 	}
 	models := decodePlan(t, both)
-	if !planHolds(t, models, entries[0]) || !planHolds(t, models, entries[1]) || planHolds(t, models, cacheCandidate(t, dir, key)) {
-		t.Errorf("Plan paths = %v, want both entries and not the npm cache", planPaths(t, models))
+	for _, path := range entries {
+		if !planHolds(t, models, path) {
+			t.Errorf("the Plan leaves out %s", path)
+		}
+	}
+	if planHolds(t, models, cacheCandidate(t, dir, key)) {
+		t.Errorf("Plan paths = %v, want the model entries and not the npm cache", planPaths(t, models))
 	}
 	if !strings.Contains(eco.stdout, "picked: named with --pick-caches") {
 		t.Errorf("stdout does not say the Ecosystem was named\n%s", eco.stdout)

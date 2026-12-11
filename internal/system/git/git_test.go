@@ -875,3 +875,27 @@ func stamp(t *testing.T, repo string) string {
 	}
 	return b.String()
 }
+
+func TestStateOfAFile(t *testing.T) {
+	dir := t.TempDir()
+	note := filepath.Join(dir, "note")
+	if err := os.WriteFile(note, []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loose := filepath.Join(dir, "loose")
+	if err := os.WriteFile(loose, []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Local{}).State(note); got != safety.Outside {
+		t.Fatalf("State of a file outside a repository = %v, want Outside", got)
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "--", "note")
+	git(t, dir, "commit", "-q", "-m", "Track")
+	if got := (Local{}).State(note); got != safety.Tracked {
+		t.Fatalf("State of a tracked file = %v, want Tracked", got)
+	}
+	if got := (Local{}).State(loose); got != safety.Untracked {
+		t.Fatalf("State of an untracked file = %v, want Untracked", got)
+	}
+}

@@ -289,6 +289,9 @@ func (s *scanner) shared(root, path string, c placed) {
 		return
 	}
 	for _, e := range entries {
+		if e.Is != Dir && e.Is != File {
+			continue
+		}
 		if s.ignored(e.Path) || !safety.Beneath(root, e.Path, e.Is == Link) {
 			continue
 		}

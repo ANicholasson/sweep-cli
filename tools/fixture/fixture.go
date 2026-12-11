@@ -156,6 +156,7 @@ func modelsCache() []entry {
 		{cache + "/blue/weight-again", hardLink(cache + "/blue/weight")},
 		{cache + "/blue/pkg/package.json", manifest("blue-pkg")},
 		{cache + "/blue/pkg/node_modules/inner/index.js", module("inner")},
+		{cache + "/note", file("synthetic model note\n")},
 		{cache + "/red/weight", file("synthetic model\n")},
 		{cache + "/red/weight-again", hardLink(cache + "/red/weight")},
 	}
@@ -212,6 +213,7 @@ var key = answerKey{
 		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
 		{Path: modelsCachePath() + "/blue", Kind: domain.Models.String()},
+		{Path: modelsCachePath() + "/note", Kind: domain.Models.String()},
 		{Path: modelsCachePath() + "/red", Kind: domain.Models.String()},
 	},
 	Traps: []trap{
