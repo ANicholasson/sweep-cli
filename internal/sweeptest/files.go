@@ -1,7 +1,6 @@
 package sweeptest
 
 import (
-	"errors"
 	"io/fs"
 	"path"
 	"slices"
@@ -34,7 +33,7 @@ type fakeNode struct {
 
 var _ scan.Files = (*Files)(nil)
 
-var errNotADirectory = errors.New("not a directory")
+var errNotADirectory = scan.ErrNotDir
 
 // NewFiles holds the Tree beneath Top.
 func NewFiles(tree Tree) *Files {

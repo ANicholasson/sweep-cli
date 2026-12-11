@@ -73,19 +73,21 @@ type Settings struct {
 }
 
 // Scan looks beneath each Root for the directories that the InProject Rules
-// of the Ecosystems recognise, and measures the Size of each. A directory
-// the Git rule keeps is not a Candidate. A path git could not answer about
+// of the Ecosystems recognise, and measures the Size of each. A path the
+// Git rule keeps is not a Candidate. A path git could not answer about
 // is recorded in Unanswered and is not a Candidate. A linked worktree is a
 // Candidate when the Git port says it can be reclaimed, even though it holds
 // files git tracks. The repository's main worktree is not one, and neither
 // is a Root. The Scan does not enter a worktree it lists.
 //
 // When SharedCaches is set, each InSharedCache Rule adds its directory on
-// this operating system as a Root, after the Roots the caller gave, and
-// that directory is one Candidate. A location that is not inside Home is
-// not added, which the Scan checks when it would add the Root. A missing
-// directory is not added. A Shared cache
-// is not walked for InProject Rules.
+// this operating system as a Root, after the Roots the caller gave. When
+// Split is unset, that directory is one Candidate. When Split is set, each
+// entry directly inside it is a Candidate and the directory itself is not.
+// A Link is not a Candidate and is not followed. A location that is not
+// inside Home is not added, which the Scan checks when it would add the
+// Root. A missing directory is not added. A Shared cache is not walked for
+// InProject Rules, and nothing inside a split entry is a further Candidate.
 //
 // It never enters a Candidate, a directory the Git rule keeps, or a Link,
 // and it never enters or reports a path that is not beneath the Root it is
@@ -144,15 +146,17 @@ func Scan(files Files, git safety.Git, docker Docker, roots []domain.Root, ecosy
 		s.enter(string(root), string(root))
 	}
 	var candidates []domain.Candidate
+	var kinds []Is
 	skip := map[FileID]bool{}
 	for _, f := range s.found {
 		if s.inside[f.id] {
 			continue
 		}
 		candidates = append(candidates, f.candidate)
+		kinds = append(kinds, f.is)
 		skip[f.id] = true
 	}
-	s.stamp(candidates, skip, now, settings.StaleAfter)
+	s.stamp(candidates, kinds, skip, now, settings.StaleAfter)
 	return Result{Roots: slices.Clone(roots), Added: added, Candidates: candidates, Unreadable: s.unreadable, Unanswered: s.unanswered, DockerData: docker.Data(), StaleAfter: settings.StaleAfter}
 }
 
@@ -274,7 +278,25 @@ func (s *scanner) shared(root, path string, c placed) {
 		return
 	}
 	s.walked[space.File] = true
-	s.candidate(root, Entry{Path: path, Is: Dir}, c.recogniser, "", true)
+	w := c.recogniser.rule.Where.(domain.InSharedCache)
+	if !w.Split {
+		s.candidate(root, Entry{Path: path, Is: Dir}, c.recogniser, "", true)
+		return
+	}
+	entries, err := s.files.List(path)
+	if err != nil {
+		s.unread(path, err)
+		return
+	}
+	for _, e := range entries {
+		if e.Is != Dir && e.Is != File {
+			continue
+		}
+		if s.ignored(e.Path) || !safety.Beneath(root, e.Path, e.Is == Link) {
+			continue
+		}
+		s.candidate(root, e, c.recogniser, "", true)
+	}
 }
 
 func cacheLocation(w domain.InSharedCache) string {
@@ -334,6 +356,7 @@ type placed struct {
 
 type found struct {
 	id        FileID
+	is        Is
 	candidate domain.Candidate
 }
 
@@ -405,8 +428,15 @@ func (s *scanner) candidate(root string, dir Entry, r recogniser, project string
 			return
 		}
 	}
-	size, held := s.size(root, dir.Path, space)
-	s.found = append(s.found, found{space.File, domain.Candidate{
+	var size domain.Size
+	var held bool
+	if dir.Is == Dir {
+		size, held = s.size(root, dir.Path, space)
+	} else {
+		size = domain.Size(space.Bytes)
+		held = dir.Is == File && space.Links > 1
+	}
+	s.found = append(s.found, found{space.File, dir.Is, domain.Candidate{
 		Path:          dir.Path,
 		Size:          size,
 		Ecosystem:     r.ecosystem,
@@ -418,7 +448,7 @@ func (s *scanner) candidate(root string, dir Entry, r recogniser, project string
 
 // stamp sets Last used and Stale. Candidates of one Project share one time.
 // A Candidate with no Project is measured on its own, from the files inside it.
-func (s *scanner) stamp(candidates []domain.Candidate, skip map[FileID]bool, now time.Time, staleAfter time.Duration) {
+func (s *scanner) stamp(candidates []domain.Candidate, kinds []Is, skip map[FileID]bool, now time.Time, staleAfter time.Duration) {
 	type age struct {
 		at      time.Time
 		blocked bool
@@ -427,6 +457,16 @@ func (s *scanner) stamp(candidates []domain.Candidate, skip map[FileID]bool, now
 	staleBefore := now.Add(-staleAfter)
 	for i := range candidates {
 		c := &candidates[i]
+		if c.Project == "" && kinds[i] != Dir {
+			mod, err := s.files.Modified(c.Path)
+			if err != nil {
+				s.missed(c.Path, err)
+				continue
+			}
+			c.LastUsed = mod
+			c.Stale = mod.Before(staleBefore)
+			continue
+		}
 		var used time.Time
 		var blocked bool
 		if c.Project == "" {

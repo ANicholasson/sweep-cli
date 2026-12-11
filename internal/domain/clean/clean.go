@@ -317,7 +317,7 @@ func readable(files scan.Files, path string) bool {
 	walk = func(dir string) bool {
 		entries, err := files.List(dir)
 		if err != nil {
-			return false
+			return errors.Is(err, scan.ErrNotDir) && dir == path
 		}
 		for _, e := range entries {
 			if e.Is != scan.Dir || !safety.Beneath(path, e.Path, false) {

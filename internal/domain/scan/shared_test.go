@@ -4,6 +4,7 @@ import (
 	"errors"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
@@ -219,6 +220,146 @@ func TestAnIgnoredUnreadableCacheParentIsNotReported(t *testing.T) {
 	if len(got.Candidates) != 1 || got.Candidates[0].Path != sweeptest.Top+"/app/node_modules" {
 		t.Errorf("candidates = %+v, want the Project Candidate only", got.Candidates)
 	}
+}
+
+func TestASplitCacheListsEachEntryAndNotItself(t *testing.T) {
+	old := scanNow.Add(-60 * 24 * time.Hour)
+	fresh := scanNow.Add(-24 * time.Hour)
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"home/cache/blue/weight":                sweeptest.File{Bytes: 8, Modified: old},
+		"home/cache/blue/pkg/package.json":      sweeptest.File{Bytes: 1, Modified: old},
+		"home/cache/blue/pkg/node_modules/a.js": sweeptest.File{Bytes: 1, Modified: old},
+		"home/cache/red/weight":                 sweeptest.File{Bytes: 8, Modified: fresh},
+		"home/cache/note":                       sweeptest.File{Bytes: 8, Modified: old},
+		"home/cache/note-again":                 sweeptest.HardLink{To: "home/cache/note"},
+		"home/cache/out":                        sweeptest.Link{To: "outside/app"},
+		"outside/app/package.json":              sweeptest.File{Bytes: 1},
+		"outside/app/node_modules/a.js":         sweeptest.File{Bytes: 1},
+		"app/package.json":                      sweeptest.File{Bytes: 1, Modified: fresh},
+		"app/node_modules/a.js":                 sweeptest.File{Bytes: 1},
+	})
+	where := splitWhere()
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, []domain.Root{sweeptest.Top + "/app"}, []domain.Ecosystem{cacheEcosystem(where), web}, scanNow, scan.Settings{
+		StaleAfter:   domain.StaleAfter,
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+	})
+
+	cache := sweeptest.Top + "/home/cache"
+	if len(got.Added) != 1 || string(got.Added[0]) != cache {
+		t.Fatalf("added = %v, want %s", got.Added, cache)
+	}
+	want := []string{
+		sweeptest.Top + "/app/node_modules",
+		cache + "/blue",
+		cache + "/note",
+		cache + "/red",
+	}
+	if len(got.Candidates) != len(want) {
+		t.Fatalf("candidates = %v, want %v", pathsOf(got.Candidates), want)
+	}
+	for i, c := range got.Candidates {
+		if c.Path != want[i] {
+			t.Errorf("candidate %d = %s, want %s", i, c.Path, want[i])
+		}
+	}
+	blue, note, red := got.Candidates[1], got.Candidates[2], got.Candidates[3]
+	if blue.Project != "" || blue.Ecosystem != "Node" || !blue.Rule.SharedCache() || blue.Rule.Kind != domain.Cache {
+		t.Errorf("blue = %+v, want a Node Shared cache with no Project", blue)
+	}
+	if !blue.Stale || blue.LastUsed != old {
+		t.Errorf("blue Last used = %s, Stale = %v, want %s and stale", blue.LastUsed, blue.Stale, old)
+	}
+	if red.Stale || red.LastUsed != fresh {
+		t.Errorf("red Last used = %s, Stale = %v, want %s and not stale", red.LastUsed, red.Stale, fresh)
+	}
+	if note.Size != 512 || !note.HeldElsewhere {
+		t.Errorf("note Size = %d, held = %v, want 512 and held elsewhere", note.Size, note.HeldElsewhere)
+	}
+	if blue.Size != 4096*3+512*3 || red.Size != 4096+512 {
+		t.Errorf("blue Size = %d, red Size = %d", blue.Size, red.Size)
+	}
+	if len(got.Unreadable) != 0 || len(got.Unanswered) != 0 {
+		t.Errorf("unreadable %v, unanswered %v, want neither", got.Unreadable, got.Unanswered)
+	}
+}
+
+func TestATrackedOrIgnoredSplitEntryIsLeftOut(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"home/cache/kept/a":    sweeptest.File{Bytes: 8},
+		"home/cache/tracked/a": sweeptest.File{Bytes: 8},
+		"home/cache/skip/a":    sweeptest.File{Bytes: 8},
+	})
+	git := sweeptest.NewGit(sweeptest.Top, sweeptest.Work{
+		Repo:    "home/cache",
+		Files:   []string{"home/cache/kept/a", "home/cache/tracked/a", "home/cache/skip/a"},
+		Tracked: []string{"home/cache/tracked/a"},
+	})
+	got := scan.Scan(files, git, sweeptest.Docker{}, nil, []domain.Ecosystem{cacheEcosystem(splitWhere())}, scanNow, scan.Settings{
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+		Ignore:       []string{sweeptest.Top + "/home/cache/skip"},
+	})
+	if len(got.Candidates) != 1 || got.Candidates[0].Path != sweeptest.Top+"/home/cache/kept" {
+		t.Errorf("candidates = %v, want only kept", pathsOf(got.Candidates))
+	}
+	if len(got.Unreadable) != 0 {
+		t.Errorf("unreadable = %v, want none", got.Unreadable)
+	}
+}
+
+func TestAnUnreadableSplitEntryIsReportedAndTheOthersStay(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"home/cache/blue/a": sweeptest.File{Bytes: 8},
+		"home/cache/red/a":  sweeptest.File{Bytes: 8},
+	})
+	files.Unreadable("home/cache/blue", errors.New("permission denied"))
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, nil, []domain.Ecosystem{cacheEcosystem(splitWhere())}, scanNow, scan.Settings{
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+	})
+	if len(got.Candidates) != 1 || got.Candidates[0].Path != sweeptest.Top+"/home/cache/red" {
+		t.Errorf("candidates = %v, want red", pathsOf(got.Candidates))
+	}
+	if len(got.Unreadable) != 1 || got.Unreadable[0].Path != sweeptest.Top+"/home/cache/blue" {
+		t.Errorf("unreadable = %+v, want blue", got.Unreadable)
+	}
+}
+
+func TestAnEmptySplitCacheAddsTheRootAndNoCandidate(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{"home/cache": sweeptest.Dir{}})
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, nil, []domain.Ecosystem{cacheEcosystem(splitWhere())}, scanNow, scan.Settings{
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+	})
+	want := sweeptest.Top + "/home/cache"
+	if len(got.Added) != 1 || string(got.Added[0]) != want || len(got.Candidates) != 0 || len(got.Unreadable) != 0 {
+		t.Errorf("added %v, candidates %v, unreadable %v, want the Root and nothing else", got.Added, pathsOf(got.Candidates), got.Unreadable)
+	}
+}
+
+func TestGitThatCannotAnswerLeavesASplitEntryOut(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{"home/cache/blue/a": sweeptest.File{Bytes: 8}})
+	git := sweeptest.NewGit(sweeptest.Top, sweeptest.Work{Broken: true})
+	got := scan.Scan(files, git, sweeptest.Docker{}, nil, []domain.Ecosystem{cacheEcosystem(splitWhere())}, scanNow, scan.Settings{
+		Home:         sweeptest.Top + "/home",
+		SharedCaches: true,
+	})
+	if len(got.Candidates) != 0 || len(got.Unanswered) != 1 || got.Unanswered[0] != sweeptest.Top+"/home/cache/blue" {
+		t.Errorf("candidates %v, unanswered %v, want blue unanswered and not a Candidate", pathsOf(got.Candidates), got.Unanswered)
+	}
+}
+
+func splitWhere() domain.InSharedCache {
+	return domain.InSharedCache{Linux: "cache", MacOS: "cache", Windows: "cache", Split: true}
+}
+
+func pathsOf(candidates []domain.Candidate) []string {
+	out := make([]string, len(candidates))
+	for i, c := range candidates {
+		out[i] = c.Path
+	}
+	return out
 }
 
 func TestAnUnreadableStepOnTheWayIsReportedAndNotAdded(t *testing.T) {

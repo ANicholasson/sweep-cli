@@ -31,8 +31,9 @@ func TestTheNpmCacheIsASharedCache(t *testing.T) {
 		t.Fatalf("exit status %d, stderr %q", got.status, got.stderr)
 	}
 	out := decode(t, got)
-	if len(out.Added) != 1 || !sameDir(t, out.Added[0], cache) {
-		t.Fatalf("added = %v, want %s", out.Added, cache)
+	wantAdded := sharedCacheRoots(t, dir, key)
+	if len(out.Added) != len(wantAdded) || !sameDir(t, out.Added[0], cache) {
+		t.Fatalf("added = %v, want %v", out.Added, wantAdded)
 	}
 	var found bool
 	for _, c := range out.Candidates {
@@ -85,9 +86,22 @@ func TestTheNpmCacheIsASharedCache(t *testing.T) {
 		t.Fatalf("exit status %d, stderr %q", elsewhere.status, elsewhere.stderr)
 	}
 	away := decode(t, elsewhere)
-	if len(away.Candidates) != 1 || !sameDir(t, away.Candidates[0].Path, cache) {
-		t.Errorf("candidates = %+v, want the npm cache even when the Root holds nothing", away.Candidates)
+	if len(away.Candidates) != len(key.Candidates)-countUnder(key, key.Root) {
+		t.Errorf("candidates = %+v, want the Shared caches and not the Candidates beneath %s", away.Candidates, key.Root)
 	}
+	if listedCache(t, away, cache) != 1 {
+		t.Errorf("the npm cache is not listed once when the Root holds nothing\n%s", elsewhere.stdout)
+	}
+}
+
+func countUnder(key answerKey, root string) int {
+	n := 0
+	for _, c := range key.Candidates {
+		if strings.HasPrefix(c.Path, root+"/") {
+			n++
+		}
+	}
+	return n
 }
 
 func TestTheSharedCachesSettingTurnsThemOff(t *testing.T) {

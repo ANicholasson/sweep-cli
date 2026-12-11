@@ -27,16 +27,20 @@ type Local struct {
 var _ safety.Git = Local{}
 
 // State runs git ls-files in path. An empty listing inside a work tree is
-// Untracked, a listing is Tracked, and "not a git repository" is Outside
-// when no directory from path upward holds a .git entry. A symlink on the
-// way is followed first, because that is the path git searches. A .git
-// entry git cannot read, including one git skipped to answer from a
-// repository above it, a missing program, and any other failure are Unknown.
+// Untracked, except a file named .git, which is Unknown. A non-empty
+// listing is Tracked, and "not a git repository" is Outside when no
+// directory from path upward holds a .git entry. A symlink on the way is
+// followed first, because that is the path git searches. A .git entry git
+// cannot read, including one git skipped to answer from a repository above
+// it, a missing program, and any other failure are Unknown.
 //
 // A repository nested inside path is a separate work tree. ls-files in path
 // does not list its tracked files, so State asks each nested repository
 // before it reports Outside or Untracked. A git failure there is Unknown.
 func (l Local) State(path string) safety.State {
+	if regularFile(path) {
+		return l.fileState(path)
+	}
 	state := l.ask(path)
 	switch state {
 	case safety.Tracked, safety.Unknown:
@@ -52,6 +56,29 @@ func (l Local) State(path string) safety.State {
 	return state
 }
 
+func regularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (l Local) fileState(path string) safety.State {
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	out, err := l.git(dir, "ls-files", "-z", "--", ":(literal)"+name)
+	if err == nil {
+		if l.skippedGit(dir) {
+			return safety.Unknown
+		}
+		if len(bytes.Trim(out, "\x00")) == 0 {
+			if name == ".git" {
+				return safety.Unknown
+			}
+			return safety.Untracked
+		}
+		return safety.Tracked
+	}
+	return notRepository(err, dir)
+}
+
 func (l Local) ask(path string) safety.State {
 	out, err := l.git(path, "ls-files", "-z")
 	if err == nil {
@@ -63,6 +90,10 @@ func (l Local) ask(path string) safety.State {
 		}
 		return safety.Tracked
 	}
+	return notRepository(err, path)
+}
+
+func notRepository(err error, path string) safety.State {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 128 && bytes.Contains(exit.Stderr, []byte("not a git repository")) {
 		if present, unchecked := gitAbove(path); present || unchecked {

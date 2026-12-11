@@ -208,6 +208,13 @@ func TestScanOfTheFixture(t *testing.T) {
 	t.Run("Roots that overlap list each Candidate once and nothing inside one, whatever their order", func(t *testing.T) {
 		for _, c := range key.Candidates {
 			candidate := at(c.Path)
+			info, err := os.Lstat(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.IsDir() {
+				continue
+			}
 			project := filepath.Dir(candidate)
 			for _, roots := range [][]string{
 				{root, root},
@@ -217,7 +224,7 @@ func TestScanOfTheFixture(t *testing.T) {
 				{root, candidate},
 			} {
 				out := scan(t, dir, roots...)
-				rootsAre(t, out, withCache(t, roots, cache))
+				rootsAre(t, out, withCache(t, dir, roots, key))
 				for _, want := range key.Candidates {
 					if n := listed(out, at(want.Path)); n != 1 {
 						t.Errorf("Roots %v: %s is listed %d times, want once", roots, want.Path, n)
@@ -230,7 +237,7 @@ func TestScanOfTheFixture(t *testing.T) {
 
 	t.Run("with no Root the current directory is the Root", func(t *testing.T) {
 		out := scan(t, root)
-		rootsAre(t, out, withCache(t, []string{root}, cache))
+		rootsAre(t, out, withCache(t, dir, []string{root}, key))
 		for _, want := range key.Candidates {
 			if listed(out, at(want.Path)) != 1 {
 				t.Errorf("%s is not listed once", want.Path)
@@ -243,7 +250,7 @@ func TestScanOfTheFixture(t *testing.T) {
 		if got.status != 0 {
 			t.Fatalf("exit status %d, stderr %q", got.status, got.stderr)
 		}
-		rootsAre(t, decode(t, got), withCache(t, []string{root}, cache))
+		rootsAre(t, decode(t, got), withCache(t, dir, []string{root}, key))
 	})
 
 	t.Run("the table names the Roots, and each Candidate with its Size, Kind and Reason", func(t *testing.T) {
@@ -253,11 +260,20 @@ func TestScanOfTheFixture(t *testing.T) {
 			t.Fatalf("sweep scan: exit status %d, stderr %q", got.status, got.stderr)
 		}
 		roots, rows := readTable(t, got.stdout)
-		if len(roots) != 2 || !sameDir(t, roots[0], root) || !sameDir(t, roots[1], cache) {
-			t.Errorf("the table names Roots %v, want %s and %s", roots, root, cache)
+		wantRoots := withCache(t, dir, []string{root}, key)
+		if len(roots) != len(wantRoots) {
+			t.Errorf("the table names Roots %v, want %v", roots, wantRoots)
 		}
-		if !strings.Contains(got.stdout, cache+"  added by sweep") {
-			t.Errorf("the table does not mark %s as added by sweep\n%s", cache, got.stdout)
+		for i := range wantRoots {
+			if i >= len(roots) || !sameDir(t, roots[i], wantRoots[i]) {
+				t.Errorf("the table names Roots %v, want %v", roots, wantRoots)
+				break
+			}
+		}
+		for _, added := range sharedCacheRoots(t, dir, key) {
+			if !strings.Contains(got.stdout, added+"  added by sweep") {
+				t.Errorf("the table does not mark %s as added by sweep\n%s", added, got.stdout)
+			}
 		}
 		if len(rows) != len(out.Candidates) {
 			t.Errorf("the table has %d rows and the JSON %d Candidates", len(rows), len(out.Candidates))
@@ -1395,15 +1411,37 @@ func cacheCandidate(t *testing.T, dir string, key answerKey) string {
 	return ""
 }
 
-func withCache(t *testing.T, roots []string, cache string) []string {
+func sharedCacheRoots(t *testing.T, dir string, key answerKey) []string {
 	t.Helper()
-	for _, root := range roots {
-		if sameDir(t, root, cache) {
-			return roots
+	var roots []string
+	for _, c := range key.Candidates {
+		if c.Kind != domain.Cache.String() {
+			continue
+		}
+		roots = append(roots, filepath.Join(dir, filepath.FromSlash(c.Path)))
+	}
+	if len(roots) == 0 {
+		t.Fatal("the Answer key has no Cache")
+	}
+	return roots
+}
+
+func withCache(t *testing.T, dir string, roots []string, key answerKey) []string {
+	t.Helper()
+	out := append([]string{}, roots...)
+	for _, cache := range sharedCacheRoots(t, dir, key) {
+		seen := false
+		for _, root := range out {
+			if sameDir(t, root, cache) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, cache)
 		}
 	}
-	out := append([]string{}, roots...)
-	return append(out, cache)
+	return out
 }
 
 func staleKind(t *testing.T, kind, path string, days int) bool {

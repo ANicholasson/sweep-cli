@@ -4,7 +4,13 @@
 // ports has a method that writes.
 package scan
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrNotDir is the error List returns when the path exists and is not a directory.
+var ErrNotDir = errors.New("not a directory")
 
 // Files is the port a Scan reads the file tree through. It only reads, and
 // it never follows a Link: a Link is listed and measured as itself, and what
