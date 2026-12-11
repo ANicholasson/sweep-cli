@@ -898,14 +898,14 @@ func TestStateOfAFile(t *testing.T) {
 	if got := (Local{}).State(loose); got != safety.Untracked {
 		t.Fatalf("State of an untracked file = %v, want Untracked", got)
 	}
-	star := filepath.Join(dir, "a*b")
+	star := filepath.Join(dir, "a[b")
 	if err := os.WriteFile(star, []byte("s\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	git(t, dir, "add", "--", "a*b")
-	git(t, dir, "commit", "-q", "-m", "Track the star")
+	git(t, dir, "add", "--", ":(literal)a[b")
+	git(t, dir, "commit", "-q", "-m", "Track the bracket")
 	if got := (Local{}).State(star); got != safety.Tracked {
-		t.Fatalf("State of a tracked file named a*b = %v, want Tracked", got)
+		t.Fatalf("State of a tracked file named a[b = %v, want Tracked", got)
 	}
 
 	nested := filepath.Join(dir, "nested")
