@@ -34,5 +34,5 @@ Preconditions:
 - Plain `sweep` with a pipe is the no-terminal path in [Version and usage](./version-and-usage.md). It does not draw this list.
 - Send `q` with no Enter. Enter opens the review. It does not quit, and it does not confirm.
 - Send `y` and `n` with no Enter. `y` on the list does nothing. `y` on the review confirms. `n` on the review returns to the list.
-- The npm cache is the first row under Shared caches. `blue`, `note` and `red` follow it, and each starts unticked. `note` is a file. Docker data is the row after `red`, and `t` there does not change the total.
+- The npm cache is the last Candidate. Docker data is the row after it, and `t` there does not change the total.
 - Confirm moves the ticked Candidates. Run it last, on a Fixture whose listing is allowed to change. The proof is that listing and the trash, not a later doctor.

@@ -362,8 +362,8 @@ func TestScanOfTheFixture(t *testing.T) {
 					t.Errorf("%s: Last used = %s, and the newest file inside it is %s", c.Path, c.LastUsed, used)
 				}
 				switch c.Kind {
-				case domain.Cache.String(), domain.Models.String():
-					if c.Kind == domain.Cache.String() && !sameDir(t, c.Path, cache) {
+				case domain.Cache.String():
+					if !sameDir(t, c.Path, cache) {
 						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
 					}
 					if !c.Stale {

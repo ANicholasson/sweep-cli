@@ -201,9 +201,9 @@ func differences(before, after map[string]string) []string {
 	return out
 }
 
-// sameDir reports whether path a is the directory b, however each is
-// spelled, so a short name or a Link in a temporary directory's path cannot
-// fail a comparison.
+// sameDir reports whether path a and path b are the same file, however each
+// is spelled, so a short name or a Link in a temporary directory's path
+// cannot fail a comparison.
 func sameDir(t *testing.T, a, b string) bool {
 	t.Helper()
 	x, err := os.Stat(a)

@@ -111,10 +111,7 @@ each known Shared cache, starting with the npm cache, as a Root inside
 the home directory and lists it in its own group. A Shared cache is one
 Candidate, unless its Rule splits it: then each entry directly inside it
 is a Candidate and the cache directory is not, and nothing inside an
-entry is a Candidate either. The npm cache is one Candidate. The model
-cache is split. On Linux and macOS it is `.cache/models` in the home
-directory, and on Windows it is `AppData/Local/models`. Each entry is
-Kind Models. Off, a Scan looks only
+entry is a Candidate either. Off, a Scan looks only
 beneath the Roots the user gave. `--no-shared-caches` turns it off for
 one run. A malformed file is an error that
 names the file. An unknown key or a bad value is an error that names the

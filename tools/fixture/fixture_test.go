@@ -73,11 +73,11 @@ func matchesAnswerKey(t *testing.T, dir string) {
 		t.Error("the answer key lists no Candidate")
 	}
 	for _, c := range key.Candidates {
-		if !isDir(dir, c.Path) && !isFile(dir, c.Path) {
-			t.Errorf("Candidate %s is not a directory or a file in the Fixture", c.Path)
+		if !isDir(dir, c.Path) {
+			t.Errorf("Candidate %s is not a directory in the Fixture", c.Path)
 			continue
 		}
-		if !beneath(c.Path, key.Root) && !homeCandidate(c.Path) {
+		if !beneath(c.Path, key.Root) && c.Path != npmCachePath() {
 			t.Errorf("Candidate %s is outside the Root %s", c.Path, key.Root)
 		}
 		kind, ok := recognised(dir, c.Path)
@@ -151,9 +151,6 @@ func TestCandidateHoldsAHardLinkedPair(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if !isDir(dir, c.Path) {
-			continue
 		}
 		if !hasPair(files) {
 			t.Errorf("no two files in Candidate %s are one hard-linked file", c.Path)
@@ -285,14 +282,7 @@ func recognised(dir, p string) (string, bool) {
 					return r.Kind.String(), true
 				}
 			case domain.InSharedCache:
-				loc := "home/" + sharedLocation(w)
-				if w.Split {
-					if path.Dir(p) == loc {
-						return r.Kind.String(), true
-					}
-					continue
-				}
-				if p == loc {
+				if p == npmCachePath() && sharedLocation(w) == strings.TrimPrefix(p, "home/") {
 					return r.Kind.String(), true
 				}
 			case domain.LinkedWorktree:
@@ -304,13 +294,6 @@ func recognised(dir, p string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func homeCandidate(p string) bool {
-	if p == npmCachePath() {
-		return true
-	}
-	return path.Dir(p) == modelsCachePath()
 }
 
 func sharedLocation(w domain.InSharedCache) string {
@@ -327,11 +310,6 @@ func sharedLocation(w domain.InSharedCache) string {
 func isDir(dir, p string) bool {
 	info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p)))
 	return err == nil && info.IsDir()
-}
-
-func isFile(dir, p string) bool {
-	info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
-	return err == nil && info.Mode().IsRegular()
 }
 
 func trackedFiles(t *testing.T, dir, p string) []string {
