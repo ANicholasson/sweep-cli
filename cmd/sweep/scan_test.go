@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -366,6 +367,13 @@ func TestScanOfTheFixture(t *testing.T) {
 					if !sameDir(t, c.Path, cache) {
 						t.Errorf("%s: Project is empty, want the Shared cache", c.Path)
 					}
+					if !c.Stale {
+						t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
+					}
+					if !strings.Contains(table.stdout, "\nShared caches\n") {
+						t.Errorf("the table does not group %s under Shared caches\n%s", c.Path, table.stdout)
+					}
+				case domain.Models.String():
 					if !c.Stale {
 						t.Errorf("%s: Stale = false, and its files are older than 30 days", c.Path)
 					}
@@ -1414,16 +1422,53 @@ func cacheCandidate(t *testing.T, dir string, key answerKey) string {
 func sharedCacheRoots(t *testing.T, dir string, key answerKey) []string {
 	t.Helper()
 	var roots []string
-	for _, c := range key.Candidates {
-		if c.Kind != domain.Cache.String() {
-			continue
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			loc := cacheLocation(w)
+			if loc == "" {
+				continue
+			}
+			rel := "home/" + loc
+			if !answerHasCache(key, rel, w.Split) {
+				continue
+			}
+			roots = append(roots, filepath.Join(dir, filepath.FromSlash(rel)))
 		}
-		roots = append(roots, filepath.Join(dir, filepath.FromSlash(c.Path)))
 	}
 	if len(roots) == 0 {
-		t.Fatal("the Answer key has no Cache")
+		t.Fatal("the Answer key has no Shared cache")
 	}
 	return roots
+}
+
+func answerHasCache(key answerKey, rel string, split bool) bool {
+	for _, c := range key.Candidates {
+		if split {
+			if path.Dir(c.Path) == rel {
+				return true
+			}
+			continue
+		}
+		if c.Path == rel {
+			return true
+		}
+	}
+	return false
+}
+
+func cacheLocation(w domain.InSharedCache) string {
+	switch runtime.GOOS {
+	case "windows":
+		return w.Windows
+	case "darwin", "ios":
+		return w.MacOS
+	default:
+		return w.Linux
+	}
 }
 
 func withCache(t *testing.T, dir string, roots []string, key answerKey) []string {
