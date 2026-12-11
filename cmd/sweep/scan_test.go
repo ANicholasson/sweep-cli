@@ -224,7 +224,7 @@ func TestScanOfTheFixture(t *testing.T) {
 				{root, candidate},
 			} {
 				out := scan(t, dir, roots...)
-				rootsAre(t, out, withCache(t, dir, roots))
+				rootsAre(t, out, withCache(t, dir, roots, key))
 				for _, want := range key.Candidates {
 					if n := listed(out, at(want.Path)); n != 1 {
 						t.Errorf("Roots %v: %s is listed %d times, want once", roots, want.Path, n)
@@ -237,7 +237,7 @@ func TestScanOfTheFixture(t *testing.T) {
 
 	t.Run("with no Root the current directory is the Root", func(t *testing.T) {
 		out := scan(t, root)
-		rootsAre(t, out, withCache(t, dir, []string{root}))
+		rootsAre(t, out, withCache(t, dir, []string{root}, key))
 		for _, want := range key.Candidates {
 			if listed(out, at(want.Path)) != 1 {
 				t.Errorf("%s is not listed once", want.Path)
@@ -250,7 +250,7 @@ func TestScanOfTheFixture(t *testing.T) {
 		if got.status != 0 {
 			t.Fatalf("exit status %d, stderr %q", got.status, got.stderr)
 		}
-		rootsAre(t, decode(t, got), withCache(t, dir, []string{root}))
+		rootsAre(t, decode(t, got), withCache(t, dir, []string{root}, key))
 	})
 
 	t.Run("the table names the Roots, and each Candidate with its Size, Kind and Reason", func(t *testing.T) {
@@ -260,7 +260,7 @@ func TestScanOfTheFixture(t *testing.T) {
 			t.Fatalf("sweep scan: exit status %d, stderr %q", got.status, got.stderr)
 		}
 		roots, rows := readTable(t, got.stdout)
-		wantRoots := withCache(t, dir, []string{root})
+		wantRoots := withCache(t, dir, []string{root}, key)
 		if len(roots) != len(wantRoots) {
 			t.Errorf("the table names Roots %v, want %v", roots, wantRoots)
 		}
@@ -270,7 +270,7 @@ func TestScanOfTheFixture(t *testing.T) {
 				break
 			}
 		}
-		for _, added := range sharedCacheRoots(t, dir) {
+		for _, added := range sharedCacheRoots(t, dir, key) {
 			if !strings.Contains(got.stdout, added+"  added by sweep") {
 				t.Errorf("the table does not mark %s as added by sweep\n%s", added, got.stdout)
 			}
@@ -1411,41 +1411,25 @@ func cacheCandidate(t *testing.T, dir string, key answerKey) string {
 	return ""
 }
 
-func sharedCacheRoots(t *testing.T, dir string) []string {
+func sharedCacheRoots(t *testing.T, dir string, key answerKey) []string {
 	t.Helper()
-	home := filepath.Join(dir, "home")
 	var roots []string
-	for _, e := range ecosystems.All() {
-		for _, r := range e.Rules {
-			w, ok := r.Where.(domain.InSharedCache)
-			if !ok {
-				continue
-			}
-			var loc string
-			switch runtime.GOOS {
-			case "windows":
-				loc = w.Windows
-			case "darwin", "ios":
-				loc = w.MacOS
-			default:
-				loc = w.Linux
-			}
-			if loc == "" {
-				continue
-			}
-			roots = append(roots, filepath.Join(home, filepath.FromSlash(loc)))
+	for _, c := range key.Candidates {
+		if c.Kind != domain.Cache.String() {
+			continue
 		}
+		roots = append(roots, filepath.Join(dir, filepath.FromSlash(c.Path)))
 	}
 	if len(roots) == 0 {
-		t.Fatal("no Shared cache")
+		t.Fatal("the Answer key has no Cache")
 	}
 	return roots
 }
 
-func withCache(t *testing.T, dir string, roots []string) []string {
+func withCache(t *testing.T, dir string, roots []string, key answerKey) []string {
 	t.Helper()
 	out := append([]string{}, roots...)
-	for _, cache := range sharedCacheRoots(t, dir) {
+	for _, cache := range sharedCacheRoots(t, dir, key) {
 		seen := false
 		for _, root := range out {
 			if sameDir(t, root, cache) {
