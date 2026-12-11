@@ -495,6 +495,159 @@ func TestASplitSharedCacheListsEachEntry(t *testing.T) {
 	}
 }
 
+func TestAWorktreeGitFileInASplitCacheIsNotACandidate(t *testing.T) {
+	b := build(t)
+	top := t.TempDir()
+	home := filepath.Join(top, "home")
+	repo := filepath.Join(top, "repo")
+	cache := splitCache(home)
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(repo, "a")
+	if err := os.WriteFile(tracked, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, repo, "init", "-q", "-b", "main")
+	gitCmd(t, repo, "add", "--", "a")
+	gitCmd(t, repo, "commit", "-q", "-m", "Track")
+	gitCmd(t, repo, "worktree", "add", "-q", "-b", "wt", cache)
+	gitFile := filepath.Join(cache, ".git")
+	info, err := os.Lstat(gitFile)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf(".git = %v, %v, want a file", info, err)
+	}
+	loose := filepath.Join(cache, "loose")
+	if err := os.WriteFile(loose, []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(cache, "a")
+	if files := gitList(t, cache); files != "a\n" {
+		t.Fatalf("git ls-files =\n%q\nwant a", files)
+	}
+
+	b.home = home
+	b.config = t.TempDir()
+	b.data = t.TempDir()
+	root := filepath.Join(top, "projects")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := b.run(t, top, "scan", "--json", root)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q, want 1\n%s", got.status, got.stderr, got.stdout)
+	}
+	out := decode(t, got)
+	if len(out.Unanswered) != 1 || !sameDir(t, out.Unanswered[0].Path, gitFile) || out.Unanswered[0].Error != "git could not answer" {
+		t.Errorf("unanswered = %+v, want %s", out.Unanswered, gitFile)
+	}
+	var listed []string
+	var found bool
+	for _, c := range out.Candidates {
+		inCache := sameDir(t, c.Path, cache) || sameDir(t, filepath.Dir(c.Path), cache)
+		if inCache {
+			listed = append(listed, c.Path)
+		}
+		if !sameDir(t, c.Path, loose) {
+			continue
+		}
+		found = true
+		if c.Kind != "Models" || c.Ecosystem != "Models" || c.Project != "" {
+			t.Errorf("loose = %+v, want a Models Candidate with no Project", c)
+		}
+		if onDisk := du(t, loose); c.Size != onDisk {
+			t.Errorf("Size = %d, and du -s gives %d", c.Size, onDisk)
+		}
+	}
+	if len(listed) != 1 || !sameDir(t, listed[0], loose) {
+		t.Fatalf("cache candidates = %v, want %s", listed, loose)
+	}
+	if !found {
+		t.Fatalf("%s is not listed", loose)
+	}
+	refused := filepath.Join(t.TempDir(), "git.json")
+	no := b.run(t, top, "clean", "--dry-run", "--plan", refused, "--pick", gitFile, root)
+	if no.status != 2 || !strings.Contains(no.stderr, "is not a Candidate") {
+		t.Fatalf("--pick of the gitfile: exit %d, stderr %q", no.status, no.stderr)
+	}
+	if _, err := os.Lstat(refused); !os.IsNotExist(err) {
+		t.Errorf("a refused Pick wrote a Plan: %v", err)
+	}
+	if info, err := os.Lstat(gitFile); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf(".git after the refused Pick = %v, %v", info, err)
+	}
+
+	planPath := filepath.Join(t.TempDir(), "loose.json")
+	dry := b.run(t, top, "clean", "--dry-run", "--plan", planPath, "--pick-caches", "Models", root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("--pick-caches exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	planned := decodePlan(t, planPath)
+	if !planHolds(t, planned, loose) || planHolds(t, planned, gitFile) || planHolds(t, planned, kept) {
+		t.Fatalf("Plan paths = %v, want %s", planPaths(t, planned), loose)
+	}
+	deleted := b.run(t, top, "clean", "--delete", "--plan", planPath)
+	if deleted.status != 0 || deleted.stderr != "" || strings.Contains(deleted.stdout, "Git rule") {
+		t.Fatalf("clean exit %d, stderr %q\n%s", deleted.status, deleted.stderr, deleted.stdout)
+	}
+	if _, err := os.Lstat(loose); !os.IsNotExist(err) {
+		t.Fatalf("loose is still in place: %v", err)
+	}
+	if info, err := os.Lstat(gitFile); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf(".git after the Clean = %v, %v", info, err)
+	}
+	if _, err := os.Lstat(kept); err != nil {
+		t.Fatalf("the tracked file is not in place: %v", err)
+	}
+	if files := gitList(t, cache); files != "a\n" {
+		t.Fatalf("git ls-files after the Clean =\n%q\nwant a", files)
+	}
+
+	again := b.run(t, top, "scan", "--json", root)
+	if again.status != 1 || again.stderr != "" {
+		t.Fatalf("second scan exit %d, stderr %q, want 1\n%s", again.status, again.stderr, again.stdout)
+	}
+	second := decode(t, again)
+	for _, c := range second.Candidates {
+		if sameDir(t, c.Path, gitFile) || sameDir(t, c.Path, kept) {
+			t.Errorf("listed %s after the gitfile stayed", c.Path)
+		}
+	}
+}
+
+func splitCache(home string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "AppData", "Local", "models")
+	}
+	return filepath.Join(home, ".cache", "models")
+}
+
+func gitList(t *testing.T, dir string) string {
+	t.Helper()
+	cmd := exec.Command("git", "ls-files")
+	cmd.Dir = dir
+	env := []string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+	}
+	for _, v := range os.Environ() {
+		key, _, _ := strings.Cut(v, "=")
+		if strings.HasPrefix(key, "GIT_") {
+			continue
+		}
+		env = append(env, v)
+	}
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git ls-files: %v", err)
+	}
+	return string(out)
+}
+
 func lessPath(a, b string) bool {
 	return filepath.Base(a) < filepath.Base(b)
 }

@@ -923,3 +923,38 @@ func TestStateOfAFile(t *testing.T) {
 		t.Fatalf("State of a file under a .git git did not use = %v, want Unknown", got)
 	}
 }
+
+func TestStateOfAWorktreeGitFile(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(repo, "a")
+	if err := os.WriteFile(tracked, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "--", "a")
+	git(t, repo, "commit", "-q", "-m", "Track")
+	wt := filepath.Join(dir, "wt")
+	git(t, repo, "worktree", "add", "-q", "-b", "wt", wt)
+	gitFile := filepath.Join(wt, ".git")
+	info, err := os.Lstat(gitFile)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf(".git = %v, %v, want a file", info, err)
+	}
+	if got := (Local{}).State(gitFile); got != safety.Unknown {
+		t.Fatalf("State of a worktree .git file = %v, want Unknown", got)
+	}
+	if got := (Local{}).State(filepath.Join(wt, "a")); got != safety.Tracked {
+		t.Fatalf("State of a tracked file in the worktree = %v, want Tracked", got)
+	}
+	loose := filepath.Join(wt, "loose")
+	if err := os.WriteFile(loose, []byte("u\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Local{}).State(loose); got != safety.Untracked {
+		t.Fatalf("State of an untracked file in the worktree = %v, want Untracked", got)
+	}
+}

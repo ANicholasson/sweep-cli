@@ -73,8 +73,8 @@ type Settings struct {
 }
 
 // Scan looks beneath each Root for the directories that the InProject Rules
-// of the Ecosystems recognise, and measures the Size of each. A directory
-// the Git rule keeps is not a Candidate. A path git could not answer about
+// of the Ecosystems recognise, and measures the Size of each. A path the
+// Git rule keeps is not a Candidate. A path git could not answer about
 // is recorded in Unanswered and is not a Candidate. A linked worktree is a
 // Candidate when the Git port says it can be reclaimed, even though it holds
 // files git tracks. The repository's main worktree is not one, and neither
