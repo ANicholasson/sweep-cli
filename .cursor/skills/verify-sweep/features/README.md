@@ -52,6 +52,6 @@ Keep implementation details out of the map. Name only user paths, commands, requ
 - [Clean carries out a Plan](./clean.md) covers moving the Plan's Candidates to the trash on Linux, macOS and Windows, a Skip under each Safety rule, a Candidate the trash cannot take, and a Plan that is refused.
 - [Delete on request](./clean-delete.md) covers one Clean that deletes the Plan's Candidates permanently, the Safety rules re-checked before each Delete, and a dry run that refuses the flag.
 - [Configuration](./scan-configuration.md) covers the per-user file: default Roots, the Stale threshold, the Ignore list, the shared-caches setting, and a missing or rejected file.
-- [Shared caches](./scan-shared-caches.md) covers the npm cache: the Root sweep adds, the Shared caches group, `--no-shared-caches`, and a Pick that leaves it out unless `--pick-caches` names its Ecosystem.
+- [Shared caches](./scan-shared-caches.md) covers the npm cache and the Hugging Face hub: the Roots sweep adds, the Shared caches group, each model as its own Candidate, `--no-shared-caches`, and a Pick that leaves them out unless `--pick-caches` names the Ecosystem or `--pick` names one model.
 
 A Clean is driven only against `$RUN/fixture`. Proof that a Clean moved Candidates is the listing showing them in the Fixture's trash, with every Trap still present. Proof that a Clean deleted Candidates is the listing showing them gone from the tree and absent from that trash, with every Trap still present.
