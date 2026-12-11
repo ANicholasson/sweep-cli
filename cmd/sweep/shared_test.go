@@ -32,13 +32,8 @@ func TestTheNpmCacheIsASharedCache(t *testing.T) {
 	}
 	out := decode(t, got)
 	wantAdded := sharedCacheRoots(t, dir, key)
-	if len(out.Added) != len(wantAdded) {
+	if !sameSet(t, out.Added, wantAdded) {
 		t.Fatalf("added = %v, want %v", out.Added, wantAdded)
-	}
-	for i := range wantAdded {
-		if !sameDir(t, out.Added[i], wantAdded[i]) {
-			t.Fatalf("added = %v, want %v", out.Added, wantAdded)
-		}
 	}
 	var found bool
 	for _, c := range out.Candidates {
