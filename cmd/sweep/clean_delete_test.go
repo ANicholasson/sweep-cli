@@ -42,6 +42,53 @@ func TestCleanDeletesASharedCacheWithoutLeavingItsRoot(t *testing.T) {
 	assertTrashEmpty(t, b.data)
 }
 
+func TestCleanDeletesAFileInASplitCache(t *testing.T) {
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.home = filepath.Join(dir, "home")
+	b.data = filepath.Join(dir, "trash-home")
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	var note string
+	for _, c := range key.Candidates {
+		path := at(c.Path)
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Kind == "Models" && info.Mode().IsRegular() {
+			note = path
+		}
+	}
+	if note == "" {
+		t.Fatal("the Answer key has no file in the split cache")
+	}
+	red := filepath.Join(filepath.Dir(note), "red")
+	blue := filepath.Join(filepath.Dir(note), "blue")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--pick", note, at(key.Root))
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	if !planHolds(t, decodePlan(t, planPath), note) {
+		t.Fatal("the Plan does not hold the file")
+	}
+
+	got := b.run(t, dir, "clean", "--delete", "--plan", planPath)
+	if got.status != 0 || got.stderr != "" || strings.Contains(got.stdout, "Git rule") {
+		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if _, err := os.Lstat(note); !os.IsNotExist(err) {
+		t.Fatalf("the file is still in place: %v", err)
+	}
+	if _, err := os.Lstat(red); err != nil {
+		t.Errorf("red is not in place: %v", err)
+	}
+	if _, err := os.Lstat(blue); err != nil {
+		t.Errorf("blue is not in place: %v", err)
+	}
+	assertTrashEmpty(t, b.data)
+}
+
 func TestCleanDeletesThePlanAndLeavesTheTrashEmpty(t *testing.T) {
 	b := build(t)
 	dir, key := b.buildFixture(t)
