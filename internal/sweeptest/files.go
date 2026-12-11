@@ -53,6 +53,7 @@ func NewFiles(tree Tree) *Files {
 		if p == Top {
 			return
 		}
+		n.space.Links++
 		place(path.Dir(p), node(scan.Dir, DirSpace))
 		parent := f.nodes[path.Dir(p)]
 		parent.inside = append(parent.inside, path.Base(p))
@@ -96,7 +97,7 @@ func (f *Files) PlantFile(abs string) {
 	parent := f.nodes[path.Dir(abs)]
 	f.nodes[abs] = &fakeNode{
 		is:       scan.File,
-		space:    scan.Space{Bytes: 512, File: scan.FileID{Volume: 1, File: uint64(len(f.nodes)) + 1000}},
+		space:    scan.Space{Bytes: 512, File: scan.FileID{Volume: 1, File: uint64(len(f.nodes)) + 1000}, Links: 1},
 		modified: time.Unix(9, 0).UTC(),
 	}
 	parent.inside = append(parent.inside, path.Base(abs))

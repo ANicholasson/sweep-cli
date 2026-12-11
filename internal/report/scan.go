@@ -42,6 +42,9 @@ var (
 //	SIZE      KIND          PATH                                 LAST USED             STALE  REASON
 //	84.0 KiB  Dependencies  /work/projects/web-app/node_modules  2026-09-25 12:00:00Z  stale  npm install puts it back from package.json and the lockfile.
 //
+//	Held elsewhere, so this Size may be more than a Clean gets back
+//	  /work/projects/web-app/node_modules
+//
 //	Docker data  1.2 GiB  reported only
 //
 //	Not read, so the list may be short and a Size may be low
@@ -53,14 +56,19 @@ var (
 // With no Candidate the table is the line "No Candidates." A Candidate with
 // no Project is grouped under "(no Project)". A Shared cache is grouped
 // under "Shared caches", apart from the Candidates beneath the Roots the
-// user gave. A Root sweep added is marked "added by sweep". Docker data is never a row of
-// that table. When it could not be read the line names why, such as
-// "Docker data  docker is not running", and it has no size. The not-read section
-// is there only when something was not read. With no configuration file the
-// first section says none. The git section is there only when git is missing
-// or could not answer. Those paths are not Candidates. The JSON lists them
-// in unanswered, each with the error "git could not answer", and that list
-// is empty when git could answer.
+// user gave. A Root sweep added is marked "added by sweep". When a file
+// inside a Candidate has a hard link outside it, the table names that
+// Candidate under "Held elsewhere, so this Size may be more than a Clean
+// gets back". That section is absent when every hard link to those files
+// is inside its Candidate. Docker data is never a row of that table. When
+// it could not be read the line names why, such as "Docker data  docker is
+// not running", and it has no size. The not-read section is there only when
+// something was not read. With no configuration file the first section says
+// none. The git section is there only when git is missing or could not
+// answer. Those paths are not Candidates. The JSON lists them in
+// unanswered, each with the error "git could not answer", and that list is
+// empty when git could answer. held_elsewhere is true on a Candidate the
+// table names in that section, and false on every other Candidate.
 func Scan(w io.Writer, result scan.Result, format Format) error {
 	var out bytes.Buffer
 	if format == JSON {
@@ -107,6 +115,7 @@ func table(out *bytes.Buffer, result scan.Result) {
 			_ = columns.Flush()
 		}
 	}
+	writeHeldElsewhere(out, result.Candidates)
 	writeDocker(out, result.DockerData)
 	writeUnreadable(out, result.Unreadable)
 	writeUnanswered(out, result.Unanswered)
@@ -126,6 +135,22 @@ func writeRoots(out *bytes.Buffer, roots, added []domain.Root) {
 		fmt.Fprintf(out, "  %s\n", root)
 	}
 	out.WriteString("\n")
+}
+
+func writeHeldElsewhere(out *bytes.Buffer, candidates []domain.Candidate) {
+	var paths []string
+	for _, c := range candidates {
+		if c.HeldElsewhere {
+			paths = append(paths, c.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	out.WriteString("\nHeld elsewhere, so this Size may be more than a Clean gets back\n")
+	for _, p := range paths {
+		fmt.Fprintf(out, "  %s\n", p)
+	}
 }
 
 func writeUnreadable(out *bytes.Buffer, unread []scan.Unreadable) {
@@ -167,10 +192,11 @@ func writeDocker(out *bytes.Buffer, data domain.DockerData) {
 // bytes. Kind is the Kind's name as GLOSSARY.md writes it. configuration
 // is the file that was read, or "" when there was none. project is the
 // Project's path, or "" when the Candidate has none. last_used is UTC.
-// stale is true when the Scan marked the Candidate Stale. added lists the
-// Roots sweep added, and those paths are also in roots. unanswered lists
-// every path kept because git is missing or could not answer. dockerData is
-// Docker data, never an entry of candidates.
+// stale is true when the Scan marked the Candidate Stale. held_elsewhere
+// is true when a file inside the Candidate has a hard link outside it.
+// added lists the Roots sweep added, and those paths are also in roots.
+// unanswered lists every path kept because git is missing or could not
+// answer. dockerData is Docker data, never an entry of candidates.
 type scanV1 struct {
 	Version       int            `json:"version"`
 	Configuration string         `json:"configuration"`
@@ -190,14 +216,15 @@ type dockerV1 struct {
 }
 
 type candidateV1 struct {
-	Path      string    `json:"path"`
-	Size      int64     `json:"size"`
-	Kind      string    `json:"kind"`
-	Ecosystem string    `json:"ecosystem"`
-	Reason    string    `json:"reason"`
-	Project   string    `json:"project"`
-	LastUsed  time.Time `json:"last_used"`
-	Stale     bool      `json:"stale"`
+	Path          string    `json:"path"`
+	Size          int64     `json:"size"`
+	Kind          string    `json:"kind"`
+	Ecosystem     string    `json:"ecosystem"`
+	Reason        string    `json:"reason"`
+	Project       string    `json:"project"`
+	LastUsed      time.Time `json:"last_used"`
+	Stale         bool      `json:"stale"`
+	HeldElsewhere bool      `json:"held_elsewhere"`
 }
 
 type unreadableV1 struct {
@@ -220,14 +247,15 @@ func toV1(result scan.Result) scanV1 {
 	}
 	for _, c := range result.Candidates {
 		out.Candidates = append(out.Candidates, candidateV1{
-			Path:      c.Path,
-			Size:      int64(c.Size),
-			Kind:      c.Rule.Kind.String(),
-			Ecosystem: c.Ecosystem,
-			Reason:    string(c.Rule.Reason),
-			Project:   c.Project,
-			LastUsed:  c.LastUsed.UTC(),
-			Stale:     c.Stale,
+			Path:          c.Path,
+			Size:          int64(c.Size),
+			Kind:          c.Rule.Kind.String(),
+			Ecosystem:     c.Ecosystem,
+			Reason:        string(c.Rule.Reason),
+			Project:       c.Project,
+			LastUsed:      c.LastUsed.UTC(),
+			Stale:         c.Stale,
+			HeldElsewhere: c.HeldElsewhere,
 		})
 	}
 	for _, u := range result.Unreadable {

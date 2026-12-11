@@ -29,4 +29,7 @@ type Candidate struct {
 	LastUsed time.Time
 	// Stale is true when LastUsed is older than the Stale threshold.
 	Stale bool
+	// HeldElsewhere is true when a file inside the Candidate has a hard
+	// link outside it, so this Size may be more than a Clean gets back.
+	HeldElsewhere bool
 }

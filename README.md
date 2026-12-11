@@ -84,7 +84,12 @@ same as one JSON document with a `version` field, a `configuration`
 field and an `added` list of the Roots sweep added. Those paths are also
 in `roots`. Each Candidate carries its Project's path, `last_used` and
 `stale`. A Shared cache has an empty `project`. A Size is in bytes in the JSON, and it is what `du -s` reports
-for the path, with each hard-linked file counted once.
+for the path, with each hard-linked file counted once. When a file inside
+a Candidate has a hard link outside it, the table names that Candidate
+under `Held elsewhere, so this Size may be more than a Clean gets back`,
+and the JSON sets `held_elsewhere` to true. When every hard link to those
+files is inside the Candidate, that section is absent and `held_elsewhere`
+is false.
 
 The configuration file is `config.toml` in the `sweep` directory of the
 operating system's per-user configuration directory: `$XDG_CONFIG_HOME` or

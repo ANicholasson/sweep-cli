@@ -108,6 +108,9 @@ func FilesContract(t *testing.T, open func(t *testing.T, tree Tree) (files scan.
 		if first != second {
 			t.Errorf("two hard links to one file have Space %+v and %+v, want the same", first, second)
 		}
+		if first.Links != 2 {
+			t.Errorf("Links = %d, want 2", first.Links)
+		}
 	})
 
 	t.Run("Space covers a file's bytes in whole 512-byte blocks", func(t *testing.T) {
@@ -115,6 +118,9 @@ func FilesContract(t *testing.T, open func(t *testing.T, tree Tree) (files scan.
 		got := space(t, files, find(t, files, top, "big"))
 		if got.Bytes < 64<<10 || got.Bytes%512 != 0 {
 			t.Errorf("Space of a 64 KiB file = %d bytes, want at least %d in whole 512-byte blocks", got.Bytes, 64<<10)
+		}
+		if got.Links != 1 {
+			t.Errorf("Links = %d, want 1", got.Links)
 		}
 	})
 

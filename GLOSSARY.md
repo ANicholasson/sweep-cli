@@ -31,7 +31,7 @@ Anything that makes a path lead somewhere else, such as a symlink or a Windows j
 _Avoid_: symlink (when junctions are also meant), shortcut
 
 **Size**:
-The disk space a Candidate occupies on its own, with each hard-linked file counted once. It can be more than a Clean gets back when the same files are also held elsewhere.
+The disk space a Candidate occupies on its own, with each hard-linked file counted once. It can be more than a Clean gets back when the same files are also held elsewhere. A Scan says so when a file inside the Candidate has a hard link outside it.
 _Avoid_: weight, footprint
 
 **Ecosystem**:

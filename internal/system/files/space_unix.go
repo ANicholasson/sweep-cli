@@ -25,5 +25,6 @@ func (Disk) Space(path string) (scan.Space, error) {
 	return scan.Space{
 		Bytes: int64(st.Blocks) * 512,
 		File:  scan.FileID{Volume: uint64(st.Dev), File: uint64(st.Ino)},
+		Links: int(st.Nlink),
 	}, nil
 }
