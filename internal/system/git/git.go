@@ -62,8 +62,11 @@ func regularFile(path string) bool {
 
 func (l Local) fileState(path string) safety.State {
 	dir, name := filepath.Dir(path), filepath.Base(path)
-	out, err := l.git(dir, "ls-files", "-z", "--", name)
+	out, err := l.git(dir, "ls-files", "-z", "--", ":(literal)"+name)
 	if err == nil {
+		if l.skippedGit(dir) {
+			return safety.Unknown
+		}
 		if len(bytes.Trim(out, "\x00")) == 0 {
 			return safety.Untracked
 		}
