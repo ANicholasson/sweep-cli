@@ -1508,40 +1508,24 @@ func cachesBeyond(t *testing.T, dir string, given []string, key answerKey) []str
 	return out
 }
 
-func staleKind(t *testing.T, kind, path string, days int) bool {
+func staleKind(t *testing.T, key answerKey, at func(string) string, kind, path string, days int) bool {
 	t.Helper()
 	var used time.Time
 	if kind == domain.Worktree.String() {
 		used = newestInside(t, path)
 	} else if project, ok := projectFor(path); ok {
-		used = newestOutside(t, project, candidatesOf(project)...)
+		var skip []string
+		for _, other := range key.Candidates {
+			p := at(other.Path)
+			if proj, yes := projectFor(p); yes && sameDir(t, proj, project) {
+				skip = append(skip, p)
+			}
+		}
+		used = newestOutside(t, project, skip...)
 	} else {
 		used = newestOutside(t, filepath.Dir(path), path)
 	}
 	return used.Before(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
-}
-
-func candidatesOf(project string) []string {
-	var out []string
-	for _, e := range ecosystems.All() {
-		for _, r := range e.Rules {
-			w, ok := r.Where.(domain.InProject)
-			if !ok {
-				continue
-			}
-			info, err := os.Lstat(filepath.Join(project, w.Manifest))
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			p := filepath.Join(project, filepath.FromSlash(w.Candidate))
-			info, err = os.Lstat(p)
-			if err != nil || !info.IsDir() {
-				continue
-			}
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func newestInside(t *testing.T, path string) time.Time {

@@ -1042,30 +1042,12 @@ func planPaths(t *testing.T, out planJSON) []string {
 
 func splitByAge(t *testing.T, key answerKey, at func(string) string) (stale, recent []string) {
 	t.Helper()
-	limit := time.Now().Add(-30 * 24 * time.Hour)
 	for _, c := range key.Candidates {
 		if !strings.HasPrefix(c.Path, key.Root+"/") {
 			continue
 		}
 		path := at(c.Path)
-		var used time.Time
-		if c.Kind == "Worktree" {
-			used = newestInside(t, path)
-		} else {
-			project, ok := projectFor(path)
-			if !ok {
-				t.Fatalf("%s has no Project", path)
-			}
-			var skip []string
-			for _, other := range key.Candidates {
-				p := at(other.Path)
-				if proj, yes := projectFor(p); yes && sameDir(t, proj, project) {
-					skip = append(skip, p)
-				}
-			}
-			used = newestOutside(t, project, skip...)
-		}
-		if used.Before(limit) {
+		if staleKind(t, key, at, c.Kind, path, 30) {
 			stale = append(stale, path)
 		} else {
 			recent = append(recent, path)
