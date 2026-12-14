@@ -42,8 +42,8 @@ func Validate(ecosystems []Ecosystem) error {
 			}
 			switch w := r.Where.(type) {
 			case InProject:
-				if !oneName(w.Manifest) || !oneName(w.Candidate) {
-					fail("needs a Manifest and a Candidate that are each one file name")
+				if !oneName(w.Manifest) || !onePath(w.Candidate) {
+					fail("needs a Manifest that is one file name and a Candidate that is a clean path of names")
 				}
 				if other, ok := projects[w]; ok {
 					fail("finds the same Candidate as " + other)
@@ -114,6 +114,18 @@ func known(k Kind) bool {
 
 func oneName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
+func onePath(name string) bool {
+	if name == "" || path.Clean(name) != name {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if !oneName(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func insideHome(location string) bool {

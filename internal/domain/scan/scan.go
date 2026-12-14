@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -73,7 +74,10 @@ type Settings struct {
 }
 
 // Scan looks beneath each Root for the directories that the InProject Rules
-// of the Ecosystems recognise, and measures the Size of each. A path the
+// of the Ecosystems recognise, and measures the Size of each. A Candidate
+// named as a path of several names is the directory at the end of that path.
+// The directories along the path are not Candidates, and the Scan still
+// enters them. A path the
 // Git rule keeps is not a Candidate. A path git could not answer about
 // is recorded in Unanswered and is not a Candidate. A linked worktree is a
 // Candidate when the Git port says it can be reclaimed, even though it holds
@@ -383,10 +387,13 @@ func (s *scanner) enter(root, path string) {
 	}
 	if s.walked[space.File] {
 		// A Root that is a worktree was walked and not listed. A later Root
-		// that contains it can still list it.
+		// that contains it can still list it. A path Candidate under a
+		// directory already walked is listed the same way.
 		if path != root {
 			if entries, err := s.files.List(path); err == nil {
-				s.asWorktree(root, path, entries)
+				if !s.asWorktree(root, path, entries) {
+					s.claimLeaves(root, path, entries)
+				}
 			}
 		}
 		return
@@ -408,8 +415,29 @@ func (s *scanner) enter(root, path string) {
 			s.candidate(root, e, r, path, true)
 			continue
 		}
+		if s.claimLeaf(root, path, e) {
+			continue
+		}
 		s.enter(root, e.Path)
 	}
+}
+
+func (s *scanner) claimLeaves(root, dir string, entries []Entry) {
+	for _, e := range entries {
+		if s.ignored(e.Path) || !safety.Beneath(root, e.Path, e.Is == Link) || e.Is != Dir {
+			continue
+		}
+		s.claimLeaf(root, dir, e)
+	}
+}
+
+func (s *scanner) claimLeaf(root, dir string, entry Entry) bool {
+	r, project, ok := s.nestedAt(root, dir, entry)
+	if !ok {
+		return false
+	}
+	s.candidate(root, entry, r, project, true)
+	return true
 }
 
 func (s *scanner) candidate(root string, dir Entry, r recogniser, project string, keeps bool) {
@@ -662,7 +690,10 @@ func (s *scanner) unread(path string, err error) {
 	s.unreadable = append(s.unreadable, Unreadable{Path: path, Err: err})
 }
 
-type rules map[string][]recogniser
+type rules struct {
+	byName map[string][]recogniser
+	nested []nestedRule
+}
 
 type recogniser struct {
 	manifest  string
@@ -670,17 +701,29 @@ type recogniser struct {
 	rule      domain.Rule
 }
 
+type nestedRule struct {
+	parts []string
+	recogniser
+}
+
 func index(ecosystems []domain.Ecosystem) rules {
 	byName := slices.Clone(ecosystems)
 	slices.SortFunc(byName, func(a, b domain.Ecosystem) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Name, b.Name))
 	})
-	found := rules{}
+	found := rules{byName: map[string][]recogniser{}}
 	for _, e := range byName {
 		for _, r := range e.Rules {
-			if w, ok := r.Where.(domain.InProject); ok {
-				found[w.Candidate] = append(found[w.Candidate], recogniser{w.Manifest, e.Name, r})
+			w, ok := r.Where.(domain.InProject)
+			if !ok {
+				continue
 			}
+			rec := recogniser{w.Manifest, e.Name, r}
+			if strings.Contains(w.Candidate, "/") {
+				found.nested = append(found.nested, nestedRule{strings.Split(w.Candidate, "/"), rec})
+				continue
+			}
+			found.byName[w.Candidate] = append(found.byName[w.Candidate], rec)
 		}
 	}
 	return found
@@ -733,10 +776,46 @@ func linkedGitFile(entries []Entry) bool {
 }
 
 func (rs rules) recognise(dir Entry, beside []Entry) (recogniser, bool) {
-	for _, r := range rs[dir.Name] {
+	for _, r := range rs.byName[dir.Name] {
 		if slices.ContainsFunc(beside, func(e Entry) bool { return e.Name == r.manifest && e.Is == File }) {
 			return r, true
 		}
 	}
 	return recogniser{}, false
+}
+
+func (s *scanner) nestedAt(root, dir string, entry Entry) (recogniser, string, bool) {
+	for _, n := range s.rules.nested {
+		if len(n.parts) < 2 || entry.Name != n.parts[len(n.parts)-1] {
+			continue
+		}
+		project, ok := cutSuffix(dir, n.parts[:len(n.parts)-1])
+		if !ok || !safety.Beneath(root, project, false) {
+			continue
+		}
+		entries, err := s.files.List(project)
+		if err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(entries, func(e Entry) bool { return e.Name == n.manifest && e.Is == File }) {
+			continue
+		}
+		return n.recogniser, project, true
+	}
+	return recogniser{}, "", false
+}
+
+func cutSuffix(dir string, parts []string) (string, bool) {
+	cur := dir
+	for i := len(parts) - 1; i >= 0; i-- {
+		if filepath.Base(cur) != parts[i] {
+			return "", false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+	return cur, true
 }

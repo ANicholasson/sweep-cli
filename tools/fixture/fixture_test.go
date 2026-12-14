@@ -113,7 +113,7 @@ func matchesAnswerKey(t *testing.T, dir string) {
 			}
 			continue
 		}
-		if candidateName(path.Base(tr.Path)) {
+		if bareCandidate(tr.Path) {
 			bare++
 			continue
 		}
@@ -283,10 +283,14 @@ func answers(t *testing.T, dir string) answerKey {
 	return key
 }
 
-func candidateName(name string) bool {
+func bareCandidate(p string) bool {
 	for _, e := range ecosystems.All() {
 		for _, r := range e.Rules {
-			if w, ok := r.Where.(domain.InProject); ok && w.Candidate == name {
+			w, ok := r.Where.(domain.InProject)
+			if !ok {
+				continue
+			}
+			if p == w.Candidate || strings.HasSuffix(p, "/"+w.Candidate) {
 				return true
 			}
 		}
@@ -299,10 +303,12 @@ func recognised(dir, p string) (string, bool) {
 		for _, r := range e.Rules {
 			switch w := r.Where.(type) {
 			case domain.InProject:
-				if path.Base(p) != w.Candidate {
+				if p != w.Candidate && !strings.HasSuffix(p, "/"+w.Candidate) {
 					continue
 				}
-				if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(path.Join(path.Dir(p), w.Manifest)))); err == nil {
+				base := strings.TrimSuffix(p, w.Candidate)
+				base = strings.TrimSuffix(base, "/")
+				if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(path.Join(base, w.Manifest)))); err == nil {
 					return r.Kind.String(), true
 				}
 			case domain.InSharedCache:

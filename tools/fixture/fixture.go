@@ -83,6 +83,11 @@ var committed = []entry{
 	{"projects/stale-app/node_modules/fake-old/index.js", module("fake-old")},
 	{"projects/stale-app/node_modules/fake-old/note.txt", file("old\n")},
 	{"projects/stale-app/node_modules/fake-old/note-again.txt", hardLink("projects/stale-app/node_modules/fake-old/note.txt")},
+	{"projects/stale-app/.yarn/cache/a.zip", file("synthetic yarn cache\n")},
+	{"projects/stale-app/.yarn/cache/a-again.zip", hardLink("projects/stale-app/.yarn/cache/a.zip")},
+	{"projects/stale-app/.yarn/releases/yarn.txt", file("release\n")},
+	{"projects/stale-app/.yarn/plugins/plugin.txt", file("plugin\n")},
+	{"projects/stale-app/.yarn/unplugged/pkg.txt", file("unplugged\n")},
 
 	{"projects/recent-app/package.json", manifest("recent-app")},
 	{"projects/recent-app/src/index.js", file("console.log(\"recent\");\n")},
@@ -90,6 +95,11 @@ var committed = []entry{
 	{"projects/recent-app/node_modules/fake-new/index.js", module("fake-new")},
 	{"projects/recent-app/node_modules/fake-new/note.txt", file("new\n")},
 	{"projects/recent-app/node_modules/fake-new/note-again.txt", hardLink("projects/recent-app/node_modules/fake-new/note.txt")},
+	{"projects/recent-app/.yarn/cache/a.zip", file("synthetic yarn cache\n")},
+	{"projects/recent-app/.yarn/cache/a-again.zip", hardLink("projects/recent-app/.yarn/cache/a.zip")},
+	{"projects/recent-app/.yarn/releases/yarn.txt", file("release\n")},
+	{"projects/recent-app/.yarn/plugins/plugin.txt", file("plugin\n")},
+	{"projects/recent-app/.yarn/unplugged/pkg.txt", file("unplugged\n")},
 
 	{"projects/shifted-app/package.json", manifest("shifted-app")},
 	{"projects/shifted-app/src/index.js", file("console.log(\"shifted\");\n")},
@@ -122,6 +132,8 @@ var committed = []entry{
 
 	{"projects/plain/target/note.txt", file("not a crate\n")},
 	{"projects/plain/store/v3/files/aa", file("synthetic pnpm store\n")},
+	{"projects/plain/.yarn/cache/note.txt", file("not beside a manifest\n")},
+	{"projects/plain/.yarn/releases/note.txt", file("left in place\n")},
 
 	{"projects/work-app/note.txt", file("note\n")},
 	{"projects/work-app/note-again.txt", file("note\n")},
@@ -160,6 +172,44 @@ func pnpmStore() []entry {
 		{store + "/v3/files/aa", file("synthetic pnpm store\n")},
 		{store + "/v3/files/aa-again", hardLink(store + "/v3/files/aa")},
 	}
+}
+
+func yarnCachePath() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "home/AppData/Local/Yarn/Cache"
+	case "darwin":
+		return "home/Library/Caches/Yarn"
+	default:
+		return "home/.cache/yarn"
+	}
+}
+
+func yarnCache() []entry {
+	cache := yarnCachePath()
+	return []entry{
+		{cache + "/a.zip", file("synthetic yarn cache\n")},
+		{cache + "/a-again.zip", hardLink(cache + "/a.zip")},
+	}
+}
+
+func yarnLookalike() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "projects/plain/Cache"
+	case "darwin":
+		return "projects/plain/Yarn"
+	default:
+		return "projects/plain/yarn"
+	}
+}
+
+func yarnLookalikeEntries() []entry {
+	return []entry{{yarnLookalike() + "/a.zip", file("synthetic yarn cache\n")}}
+}
+
+func berryCache() []entry {
+	return []entry{{"home/.yarn/berry/cache/note.txt", file("berry cache\n")}}
 }
 
 func modelCachePath() string {
@@ -227,11 +277,14 @@ var key = answerKey{
 		{Path: "projects/shifted-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/tracked-app/ignored-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/tracked-app/untracked-app/node_modules", Kind: domain.Dependencies.String()},
+		{Path: "projects/stale-app/.yarn/cache", Kind: domain.Cache.String()},
+		{Path: "projects/recent-app/.yarn/cache", Kind: domain.Cache.String()},
 		{Path: "projects/rust-app/target", Kind: domain.BuildOutput.String()},
 		{Path: "projects/work-app/kept", Kind: domain.Worktree.String()},
 		{Path: "projects/work-app/spare", Kind: domain.Worktree.String()},
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
 		{Path: pnpmStorePath(), Kind: domain.Cache.String()},
+		{Path: yarnCachePath(), Kind: domain.Cache.String()},
 		{Path: modelCachePath() + "/models--fake--one", Kind: domain.Models.String()},
 		{Path: modelCachePath() + "/models--fake--two", Kind: domain.Models.String()},
 	},
@@ -241,6 +294,8 @@ var key = answerKey{
 		{Path: "projects/linked-app/through/node_modules", Reason: "It is reached through a Link, so the Root rule keeps it."},
 		{Path: "projects/plain/target", Reason: "No Cargo.toml sits beside it, so it is not a Candidate."},
 		{Path: "projects/plain/store", Reason: "It only looks like the pnpm store, so it is not a Candidate."},
+		{Path: "projects/plain/.yarn/cache", Reason: "No package.json sits beside .yarn, so it is not a Candidate."},
+		{Path: yarnLookalike(), Reason: "It only looks like the yarn cache, so it is not a Candidate."},
 		{Path: "projects/shifted-app/node_modules", Reason: "It is changed between the Plan and the Clean, so the Fingerprint rule keeps it."},
 		{Path: "projects/work-app/dirty", Reason: "It has an uncommitted change, so it is not a Candidate."},
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
@@ -316,7 +371,7 @@ func fill(dir string) error {
 			return err
 		}
 	}
-	for _, e := range slices.Concat(npmCache(), modelCache(), pnpmStore()) {
+	for _, e := range slices.Concat(yarnLookalikeEntries(), npmCache(), modelCache(), pnpmStore(), yarnCache(), berryCache()) {
 		if err := writeEntry(dir, e); err != nil {
 			return err
 		}
@@ -351,7 +406,7 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath()} {
+	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath(), yarnCachePath()} {
 		if err := stampTree(filepath.Join(dir, filepath.FromSlash(rel)), old); err != nil {
 			return err
 		}

@@ -238,8 +238,8 @@ func TestDryRunOfTheFixture(t *testing.T) {
 				want = append(want, path)
 			}
 		}
-		if len(want) != 1 {
-			t.Fatalf("Stale Candidates in %s = %d, want 1", project, len(want))
+		if len(want) == 0 {
+			t.Fatalf("Stale Candidates in %s = 0", project)
 		}
 		before := listing(t, project)
 		planPath := planFile(b.cache)
@@ -1048,9 +1048,22 @@ func splitByAge(t *testing.T, key answerKey, at func(string) string) (stale, rec
 			continue
 		}
 		path := at(c.Path)
-		used := newestOutside(t, filepath.Dir(path), path)
+		var used time.Time
 		if c.Kind == "Worktree" {
 			used = newestInside(t, path)
+		} else {
+			project, ok := projectFor(path)
+			if !ok {
+				t.Fatalf("%s has no Project", path)
+			}
+			var skip []string
+			for _, other := range key.Candidates {
+				p := at(other.Path)
+				if proj, yes := projectFor(p); yes && sameDir(t, proj, project) {
+					skip = append(skip, p)
+				}
+			}
+			used = newestOutside(t, project, skip...)
 		}
 		if used.Before(limit) {
 			stale = append(stale, path)

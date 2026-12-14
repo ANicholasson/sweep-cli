@@ -127,12 +127,10 @@ func TestConfiguration(t *testing.T) {
 			t.Fatalf("exit status %d, stderr %q, stdout %s", got.status, got.stderr, got.stdout)
 		}
 		out := decode(t, got)
-		hidden := []string{web, filepath.Join(stale, "node_modules")}
+		hidden := []string{web, stale}
 		for _, c := range out.Candidates {
-			for _, path := range hidden {
-				if sameDir(t, c.Path, path) {
-					t.Errorf("listed %s, which is ignored", c.Path)
-				}
+			if ignoredPath(t, c.Path, hidden) {
+				t.Errorf("listed %s, which is ignored", c.Path)
 			}
 		}
 		if !seen(t, out, recent) {
@@ -382,7 +380,7 @@ func staleBefore(t *testing.T, project, candidate string, days int) bool {
 func ignoredPath(t *testing.T, path string, hidden []string) bool {
 	t.Helper()
 	for _, one := range hidden {
-		if sameDir(t, path, one) {
+		if sameDir(t, path, one) || strings.HasPrefix(path, one+string(os.PathSeparator)) {
 			return true
 		}
 	}
