@@ -48,6 +48,15 @@ func TestValidateAcceptsTheModel(t *testing.T) {
 	if err := Validate([]Ecosystem{node()}); err != nil {
 		t.Fatal(err)
 	}
+	nested := node()
+	nested.Rules = append(nested.Rules, Rule{
+		Kind:   Cache,
+		Reason: "yarn installs it again.",
+		Where:  InProject{Manifest: "package.json", Candidate: ".yarn/cache"},
+	})
+	if err := Validate([]Ecosystem{nested}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestValidateRefusesWhatBreaksTheModel(t *testing.T) {
@@ -66,30 +75,32 @@ func TestValidateRefusesWhatBreaksTheModel(t *testing.T) {
 		return e
 	}
 	cases := map[string][]Ecosystem{
-		"an Ecosystem with no Name":         {renamed(" ")},
-		"an Ecosystem with no Rules":        {{Name: "Node"}},
-		"two Ecosystems with one Name":      {node(), renamed("node")},
-		"a Rule with no Where":              withRule(func(r *Rule) { r.Where = nil }),
-		"a Manifest that is a path":         withRule(func(r *Rule) { r.Where = InProject{Manifest: "a/package.json", Candidate: "node_modules"} }),
-		"a Candidate that is a path":        withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: `a\node_modules`} }),
-		"a Project Rule with no Manifest":   withRule(func(r *Rule) { r.Where = InProject{Candidate: "node_modules"} }),
-		"a Candidate named ..":              withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: ".."} }),
-		"two Rules finding one Candidate":   {node(), {Name: "Yarn", Rules: node().Rules[:1]}},
-		"a Shared cache on no system":       shared(InSharedCache{}),
-		"a prefix without a split":          shared(InSharedCache{Linux: ".cache/huggingface/hub", Prefix: "models--"}),
-		"a prefix that is a path":           shared(InSharedCache{Linux: ".cache/huggingface/hub", Split: true, Prefix: "models--/x"}),
-		"an absolute location":              shared(InSharedCache{Linux: "/var/cache/npm"}),
-		"a location above home":             shared(InSharedCache{Linux: "../other/.npm"}),
-		"a location that is home":           shared(InSharedCache{Linux: "."}),
-		"a location that is not clean":      shared(InSharedCache{Linux: ".npm/../.npm"}),
-		"a location under a tilde":          shared(InSharedCache{MacOS: "~/.npm"}),
-		"a location with a drive":           shared(InSharedCache{Windows: "C:/Users/a/npm-cache"}),
-		"a location with backslashes":       shared(InSharedCache{Windows: `AppData\Local\npm-cache`}),
-		"a location with a variable":        shared(InSharedCache{Windows: "%LocalAppData%/npm-cache"}),
-		"two Shared caches at one place":    {node(), sharing(InSharedCache{Linux: ".npm/_cacache"})},
-		"a Shared cache inside another":     {node(), sharing(InSharedCache{MacOS: ".npm"})},
-		"one Windows place in another case": {node(), sharing(InSharedCache{Windows: "appdata/local/npm-cache/_cacache"})},
-		"a macOS cache inside another case": {node(), sharing(InSharedCache{MacOS: ".NPM"})},
+		"an Ecosystem with no Name":           {renamed(" ")},
+		"an Ecosystem with no Rules":          {{Name: "Node"}},
+		"two Ecosystems with one Name":        {node(), renamed("node")},
+		"a Rule with no Where":                withRule(func(r *Rule) { r.Where = nil }),
+		"a Manifest that is a path":           withRule(func(r *Rule) { r.Where = InProject{Manifest: "a/package.json", Candidate: "node_modules"} }),
+		"a Candidate that is a path":          withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: `a\node_modules`} }),
+		"a Candidate path that climbs":        withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: ".yarn/../cache"} }),
+		"a Candidate path with an empty name": withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: ".yarn//cache"} }),
+		"a Project Rule with no Manifest":     withRule(func(r *Rule) { r.Where = InProject{Candidate: "node_modules"} }),
+		"a Candidate named ..":                withRule(func(r *Rule) { r.Where = InProject{Manifest: "package.json", Candidate: ".."} }),
+		"two Rules finding one Candidate":     {node(), {Name: "Yarn", Rules: node().Rules[:1]}},
+		"a Shared cache on no system":         shared(InSharedCache{}),
+		"a prefix without a split":            shared(InSharedCache{Linux: ".cache/huggingface/hub", Prefix: "models--"}),
+		"a prefix that is a path":             shared(InSharedCache{Linux: ".cache/huggingface/hub", Split: true, Prefix: "models--/x"}),
+		"an absolute location":                shared(InSharedCache{Linux: "/var/cache/npm"}),
+		"a location above home":               shared(InSharedCache{Linux: "../other/.npm"}),
+		"a location that is home":             shared(InSharedCache{Linux: "."}),
+		"a location that is not clean":        shared(InSharedCache{Linux: ".npm/../.npm"}),
+		"a location under a tilde":            shared(InSharedCache{MacOS: "~/.npm"}),
+		"a location with a drive":             shared(InSharedCache{Windows: "C:/Users/a/npm-cache"}),
+		"a location with backslashes":         shared(InSharedCache{Windows: `AppData\Local\npm-cache`}),
+		"a location with a variable":          shared(InSharedCache{Windows: "%LocalAppData%/npm-cache"}),
+		"two Shared caches at one place":      {node(), sharing(InSharedCache{Linux: ".npm/_cacache"})},
+		"a Shared cache inside another":       {node(), sharing(InSharedCache{MacOS: ".npm"})},
+		"one Windows place in another case":   {node(), sharing(InSharedCache{Windows: "appdata/local/npm-cache/_cacache"})},
+		"a macOS cache inside another case":   {node(), sharing(InSharedCache{MacOS: ".NPM"})},
 		"two Rules finding linked worktrees": {
 			{Name: "Git", Rules: []Rule{{Kind: Worktree, Reason: "It can be reclaimed.", Where: LinkedWorktree{}}}},
 			{Name: "Alt", Rules: []Rule{{Kind: Worktree, Reason: "It can be reclaimed.", Where: LinkedWorktree{}}}},

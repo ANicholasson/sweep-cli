@@ -247,7 +247,7 @@ func pickedBy(t *testing.T, key answerKey, at func(string) string, kinds []strin
 		if manifest != "" && !hasManifest(path, manifest) {
 			continue
 		}
-		if !anyAge && !staleKind(t, c.Kind, path, days) {
+		if !anyAge && !staleKind(t, key, at, c.Kind, path, days) {
 			continue
 		}
 		paths = append(paths, path)

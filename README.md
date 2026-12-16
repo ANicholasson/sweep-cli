@@ -115,10 +115,17 @@ entry is a Candidate either. The npm cache is one Candidate. The pnpm
 store is one Candidate of the pnpm Ecosystem, at `.local/share/pnpm/store`
 inside the home directory on Linux, `Library/pnpm/store` on macOS, and
 `AppData/Local/pnpm/store` on Windows. sweep does not read a configured
-store path. The Hugging Face hub at `.cache/huggingface/hub` inside the
-home directory
-is split, so each directory named `models--*` directly inside it is a
-Candidate of Kind Models. Any other entry there is not, and the hub
+store path. The yarn cache is one Candidate of the yarn Ecosystem, at
+`.cache/yarn` inside the home directory on Linux, `Library/Caches/Yarn`
+on macOS, and `AppData/Local/Yarn/Cache` on Windows. sweep does not read
+`YARN_CACHE_FOLDER`, a `cache-folder` setting, or `XDG_CACHE_HOME`. A
+cache at `.yarn/berry/cache` inside the home directory is not a
+Candidate. A project cache is `.yarn/cache` beside `package.json`, and
+the rest of `.yarn` is left in place. A `.yarn/cache` with no
+`package.json` beside `.yarn` is not a Candidate. The Hugging Face hub
+at `.cache/huggingface/hub` inside the home directory is split, so each
+directory named `models--*` directly inside it is a Candidate of Kind
+Models. Any other entry there is not, and the hub
 directory is not. Off, a Scan looks only
 beneath the Roots the user gave. `--no-shared-caches` turns it off for
 one run. A malformed file is an error that

@@ -387,14 +387,22 @@ func TestScanOfTheFixture(t *testing.T) {
 				}
 				continue
 			}
-			project := filepath.Dir(c.Path)
-			if !manifestBeside(project, c.Path) {
-				t.Errorf("%s: Project %s holds no Manifest for that Candidate", c.Path, c.Project)
+			project, ok := projectFor(c.Path)
+			if !ok {
+				t.Errorf("%s: no Manifest for that Candidate", c.Path)
+				continue
 			}
 			if !sameDir(t, c.Project, project) {
 				t.Errorf("%s: Project = %s, want %s", c.Path, c.Project, project)
 			}
-			used := newestOutside(t, project, c.Path)
+			var skip []string
+			for _, want := range key.Candidates {
+				p := at(want.Path)
+				if proj, yes := projectFor(p); yes && sameDir(t, proj, project) {
+					skip = append(skip, p)
+				}
+			}
+			used := newestOutside(t, project, skip...)
 			if !c.LastUsed.Equal(used) {
 				t.Errorf("%s: Last used = %s, and the newest file outside it is %s", c.Path, c.LastUsed, used)
 			}
@@ -1500,11 +1508,22 @@ func cachesBeyond(t *testing.T, dir string, given []string, key answerKey) []str
 	return out
 }
 
-func staleKind(t *testing.T, kind, path string, days int) bool {
+func staleKind(t *testing.T, key answerKey, at func(string) string, kind, path string, days int) bool {
 	t.Helper()
-	used := newestOutside(t, filepath.Dir(path), path)
+	var used time.Time
 	if kind == domain.Worktree.String() {
 		used = newestInside(t, path)
+	} else if project, ok := projectFor(path); ok {
+		var skip []string
+		for _, other := range key.Candidates {
+			p := at(other.Path)
+			if proj, yes := projectFor(p); yes && sameDir(t, proj, project) {
+				skip = append(skip, p)
+			}
+		}
+		used = newestOutside(t, project, skip...)
+	} else {
+		used = newestOutside(t, filepath.Dir(path), path)
 	}
 	return used.Before(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
 }
@@ -1534,21 +1553,26 @@ func newestInside(t *testing.T, path string) time.Time {
 	return newest
 }
 
-func manifestBeside(project, candidate string) bool {
-	name := filepath.Base(candidate)
+func projectFor(candidate string) (string, bool) {
+	slash := filepath.ToSlash(candidate)
 	for _, e := range ecosystems.All() {
 		for _, r := range e.Rules {
 			w, ok := r.Where.(domain.InProject)
-			if !ok || w.Candidate != name {
+			if !ok {
 				continue
 			}
-			info, err := os.Lstat(filepath.Join(project, w.Manifest))
+			if slash != w.Candidate && !strings.HasSuffix(slash, "/"+w.Candidate) {
+				continue
+			}
+			project := strings.TrimSuffix(slash, w.Candidate)
+			project = strings.TrimSuffix(project, "/")
+			info, err := os.Lstat(filepath.Join(filepath.FromSlash(project), w.Manifest))
 			if err == nil && info.Mode().IsRegular() {
-				return true
+				return filepath.FromSlash(project), true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // linksOutside reports whether stat gives some regular file inside candidate
@@ -1613,16 +1637,14 @@ func namesInside(t *testing.T, candidate, file string) int {
 	return n
 }
 
-// newestOutside is the newest modification of the regular files in project
-// outside the Candidate, which is what Last used must equal.
-func newestOutside(t *testing.T, project, candidate string) time.Time {
+func newestOutside(t *testing.T, project string, candidates ...string) time.Time {
 	t.Helper()
 	var newest time.Time
 	err := filepath.WalkDir(project, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == project {
 			return err
 		}
-		if p == candidate || strings.HasPrefix(p, candidate+string(filepath.Separator)) {
+		if underAny(p, candidates) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -1644,9 +1666,18 @@ func newestOutside(t *testing.T, project, candidate string) time.Time {
 		t.Fatal(err)
 	}
 	if newest.IsZero() {
-		t.Fatalf("%s has no file outside %s", project, candidate)
+		t.Fatalf("%s has no file outside its Candidates", project)
 	}
 	return newest
+}
+
+func underAny(p string, candidates []string) bool {
+	for _, c := range candidates {
+		if p == c || strings.HasPrefix(p, c+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func rowFor(t *testing.T, out, path string) string {

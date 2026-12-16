@@ -18,8 +18,10 @@ type Rule struct {
 // reclaim.
 type Reason string
 
-// InProject finds a directory named Candidate beside a file named Manifest,
-// the file that marks a Project.
+// InProject finds a Candidate beneath the directory that holds Manifest.
+// Candidate is one file name, or a slash-separated path of file names. The
+// last name is the Candidate. The names before it are directories the Scan
+// leaves in place. Manifest is one file name in that directory.
 type InProject struct {
 	Manifest  string
 	Candidate string
