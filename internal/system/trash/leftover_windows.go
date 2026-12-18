@@ -148,6 +148,16 @@ func dropRecord(root, dir, key string) error {
 		return err
 	}
 	if len(realNames(left)) == 0 {
+		if err := d.clearStaleTemps(left); err != nil {
+			return err
+		}
+		left, err = listNames(d.fd)
+		if err != nil {
+			return err
+		}
+		if hasEntries(left) {
+			return nil
+		}
 		parent := filepath.Dir(dir)
 		base := filepath.Base(dir)
 		d.close()
@@ -250,8 +260,9 @@ func (d *recordDir) write(id string, body []byte) error {
 // alone, so a killed write does not block the next record and a temp another
 // Clean is still writing is not taken.
 func (d *recordDir) createTemp() (string, syscall.Handle, error) {
+	pid := os.Getpid()
 	for n := 1; n < 100000; n++ {
-		tmp := ".tmp-" + strconv.Itoa(n)
+		tmp := ".tmp-" + strconv.Itoa(pid) + "-" + strconv.Itoa(n)
 		h, err := createNewFile(d.fd, tmp)
 		if err == nil {
 			return tmp, h, nil
@@ -263,6 +274,32 @@ func (d *recordDir) createTemp() (string, syscall.Handle, error) {
 	}
 	return "", 0, errors.New("no free name")
 }
+
+func (d *recordDir) clearStaleTemps(names []string) error {
+	for _, name := range names {
+		if !staleTempName(name) {
+			continue
+		}
+		if err := removeRelative(d.fd, name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	if err == nil {
+		_ = syscall.CloseHandle(h)
+		return true
+	}
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
+}
+
+const processQueryLimitedInformation = 0x1000
 
 func createNewFile(parent syscall.Handle, name string) (syscall.Handle, error) {
 	chars, err := syscall.UTF16FromString(name)

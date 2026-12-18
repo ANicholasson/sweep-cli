@@ -275,3 +275,41 @@ func restoreChildren(root, held, path string) (stayed bool, err error) {
 	}
 	return false, removeEmptyName(root, filepath.Dir(held), filepath.Base(held))
 }
+
+// staleTempName reports whether name is a temp left by a Clean that is no
+// longer writing it. A temp whose process is still running is left alone.
+func staleTempName(name string) bool {
+	if !strings.HasPrefix(name, ".tmp-") {
+		return false
+	}
+	pid, ok := tempPID(name)
+	if !ok || pid == os.Getpid() {
+		return true
+	}
+	return !processAlive(pid)
+}
+
+func tempPID(name string) (int, bool) {
+	rest, ok := strings.CutPrefix(name, ".tmp-")
+	if !ok {
+		return 0, false
+	}
+	text, _, ok := strings.Cut(rest, "-")
+	if !ok || text == "" {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(text)
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
+}
+
+func hasEntries(names []string) bool {
+	for _, name := range names {
+		if name != "." && name != ".." {
+			return true
+		}
+	}
+	return false
+}

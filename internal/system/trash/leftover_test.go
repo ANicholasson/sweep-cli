@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -274,6 +275,102 @@ func TestAStaleTempFileDoesNotBlockTheNextRecord(t *testing.T) {
 	if err != nil || len(left) != 1 || left[0].Path != src || left[0].Aside != held {
 		t.Fatalf("records %+v, %v", left, err)
 	}
+}
+
+func TestAStaleTempDoesNotBlockTheLastRecord(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, domain.RecordDir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dead := ".tmp-" + strconv.Itoa(deadPID(t)) + "-1"
+	if err := os.WriteFile(filepath.Join(dir, dead), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".tmp-1"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := (Mover{}).PutBack(root, readOne(t, root))
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	if _, err := os.Lstat(filepath.Join(src, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(held); !os.IsNotExist(err) {
+		t.Fatalf("the aside name is still there: %v", err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the record directory is still there: %v", err)
+	}
+}
+
+func TestALiveTempIsLeftWhenTheLastRecordGoes(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, domain.RecordDir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := ".tmp-" + strconv.Itoa(otherLivePID(t)) + "-1"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Mover{}).RenameAside(root, src); err != nil {
+		t.Fatal(err)
+	}
+	result, err := (Mover{}).PutBack(root, readOne(t, root))
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || string(got) != "partial" {
+		t.Fatalf("the live temp is %q, %v", got, err)
+	}
+	again, err := Read([]string{root})
+	if err != nil || len(again) != 0 {
+		t.Fatalf("records %+v, %v", again, err)
+	}
+}
+
+func deadPID(t *testing.T) int {
+	t.Helper()
+	for pid := 100000; pid < 101000; pid++ {
+		if !processAlive(pid) {
+			return pid
+		}
+	}
+	t.Fatal("no dead pid")
+	return 0
+}
+
+func otherLivePID(t *testing.T) int {
+	t.Helper()
+	self := os.Getpid()
+	for _, pid := range []int{1, 4} {
+		if pid != self && processAlive(pid) {
+			return pid
+		}
+	}
+	t.Fatal("no other live process")
+	return 0
 }
 
 func TestADifferentAsideIsNotForgotten(t *testing.T) {

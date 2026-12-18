@@ -134,6 +134,19 @@ func dropRecord(root, dir, key string) error {
 		return err
 	}
 	if len(realNames(left)) == 0 {
+		if err := d.clearStaleTemps(left); err != nil {
+			return err
+		}
+		left, err = namesOf(d.fd)
+		if err != nil {
+			return err
+		}
+		if hasEntries(left) {
+			if err := unix.Fsync(d.fd); err != nil && !syncUnsupported(err) {
+				return err
+			}
+			return nil
+		}
 		d.close()
 		return removeEmptyName(root, filepath.Dir(dir), filepath.Base(dir))
 	}
@@ -228,8 +241,9 @@ func (d *recordDir) write(id string, body []byte) error {
 // alone, so a killed write does not block the next record and a temp another
 // Clean is still writing is not taken.
 func (d *recordDir) createTemp() (string, int, error) {
+	pid := os.Getpid()
 	for n := 1; n < 100000; n++ {
-		tmp := ".tmp-" + strconv.Itoa(n)
+		tmp := ".tmp-" + strconv.Itoa(pid) + "-" + strconv.Itoa(n)
 		fd, err := openAt(d.fd, tmp, syscall.O_CREAT|syscall.O_EXCL|syscall.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
 		if err == nil {
 			return tmp, fd, nil
@@ -240,6 +254,23 @@ func (d *recordDir) createTemp() (string, int, error) {
 		return "", -1, err
 	}
 	return "", -1, errors.New("no free name")
+}
+
+func (d *recordDir) clearStaleTemps(names []string) error {
+	for _, name := range names {
+		if !staleTempName(name) {
+			continue
+		}
+		if err := unix.Unlinkat(d.fd, name, 0); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
+	}
+	return nil
+}
+
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func syncUnsupported(err error) bool {
