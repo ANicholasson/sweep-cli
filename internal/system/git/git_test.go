@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -228,9 +229,50 @@ func TestSameTreeFindsASubdirectoryAlias(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	rel, inside, ok := sameTree(root, filepath.Join(link, "node_modules"))
-	if !ok || !inside || rel != "app/node_modules" {
-		t.Fatalf("rel = %q, inside = %v, ok = %v, want app/node_modules inside the work tree", rel, inside, ok)
+	rels, inside, ok := sameTree(root, filepath.Join(link, "node_modules"))
+	if !ok || !inside || !slices.Contains(rels, "app/node_modules") {
+		t.Fatalf("rels = %q, inside = %v, ok = %v, want app/node_modules inside the work tree", rels, inside, ok)
+	}
+}
+
+func TestSameTreeReportsEveryName(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(app, link); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	via := filepath.Join(t.TempDir(), "via")
+	if err := os.Symlink(app, via); err != nil {
+		t.Fatal(err)
+	}
+	rels, inside, ok := sameTree(root, via)
+	if !ok || !inside || !slices.Contains(rels, "app") || !slices.Contains(rels, "link") {
+		t.Fatalf("rels = %q, inside = %v, ok = %v, want both app and link", rels, inside, ok)
+	}
+}
+
+func TestALaterNameStillCountsAsTracked(t *testing.T) {
+	repo := t.TempDir()
+	modules := filepath.Join(repo, "app", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "--", "app/node_modules/a.js")
+	git(t, repo, "commit", "-q", "-m", "Track")
+	hit, ok := (Local{}).anyListed(repo, []string{"link/node_modules", "app/node_modules"})
+	if !ok || !hit {
+		t.Fatalf("listed = %v, ok = %v, want the indexed name to count", hit, ok)
 	}
 }
 
@@ -276,9 +318,9 @@ func TestSameTreeFollowsADifferentName(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	rel, inside, ok := sameTree(real, filepath.Join(link, "app", "node_modules"))
-	if !ok || !inside || rel != "app/node_modules" {
-		t.Fatalf("rel = %q, inside = %v, ok = %v, want app/node_modules inside the work tree", rel, inside, ok)
+	rels, inside, ok := sameTree(real, filepath.Join(link, "app", "node_modules"))
+	if !ok || !inside || !slices.Contains(rels, "app/node_modules") {
+		t.Fatalf("rels = %q, inside = %v, ok = %v, want app/node_modules inside the work tree", rels, inside, ok)
 	}
 }
 

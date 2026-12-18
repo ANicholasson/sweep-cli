@@ -214,7 +214,7 @@ func (l Local) toplevel(dir string) (string, bool) {
 }
 
 func (l Local) tracks(repo, path string) (bool, bool) {
-	rel, inside, ok := relUnder(repo, path)
+	rels, inside, ok := relUnder(repo, path)
 	if !ok {
 		return false, false
 	}
@@ -224,6 +224,29 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 	if !inside {
 		return false, true
 	}
+	// One directory can have several names. The index may use any of them.
+	return l.anyListed(repo, rels)
+}
+
+func (l Local) anyListed(repo string, rels []string) (bool, bool) {
+	seen := map[string]bool{}
+	for _, rel := range rels {
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		hit, ok := l.listed(repo, rel)
+		if !ok {
+			return false, false
+		}
+		if hit {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func (l Local) listed(repo, rel string) (bool, bool) {
 	var out []byte
 	var err error
 	if rel == "." {
@@ -241,19 +264,19 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 	return len(bytes.Trim(out, "\x00")) != 0, true
 }
 
-func relUnder(top, path string) (rel string, inside, ok bool) {
+func relUnder(top, path string) (rels []string, inside, ok bool) {
 	topReal, err := filepath.EvalSymlinks(top)
 	if err != nil {
-		return "", false, false
+		return nil, false, false
 	}
 	pathReal, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", false, false
+		return nil, false, false
 	}
 	topReal = filepath.Clean(topReal)
 	pathReal = filepath.Clean(pathReal)
 	if rel, ok := relWithin(topReal, pathReal, foldCase()); ok {
-		return rel, true, true
+		return []string{rel}, true, true
 	}
 	// EvalSymlinks does not give every name of one directory the same
 	// spelling. The directory itself still decides.
@@ -264,20 +287,20 @@ func relUnder(top, path string) (rel string, inside, ok bool) {
 // it, by the directory rather than its spelling. The relative path uses the
 // names on the way from the root to path. An alias of a subdirectory is
 // inside too, even when the work tree root is not one of its parents.
-func sameTree(root, path string) (string, bool, bool) {
+func sameTree(root, path string) ([]string, bool, bool) {
 	rootInfo, err := os.Stat(root)
 	if err != nil {
-		return "", false, false
+		return nil, false, false
 	}
 	var up []string
 	dir := path
 	for {
 		info, err := os.Stat(dir)
 		if err != nil {
-			return "", false, false
+			return nil, false, false
 		}
 		if os.SameFile(info, rootInfo) {
-			return fromRoot(up), true, true
+			return []string{fromRoot(up)}, true, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -300,10 +323,11 @@ func fromRoot(up []string) string {
 	return strings.Join(up, "/")
 }
 
-// aliasInside reports whether path is the same directory as the work tree
-// root or as a directory inside it, when the root is not a parent of path.
-// A search that cannot be finished is not an answer.
-func aliasInside(root, path string) (string, bool, bool) {
+// aliasInside reports every name of path inside the work tree, when the
+// root is not a parent of path. The same directory can be reached by more
+// than one name, and the index may use any of them. A search that cannot
+// be finished is not an answer.
+func aliasInside(root, path string) ([]string, bool, bool) {
 	type ancestor struct {
 		info   os.FileInfo
 		suffix string
@@ -314,7 +338,7 @@ func aliasInside(root, path string) (string, bool, bool) {
 	for {
 		info, err := os.Stat(dir)
 		if err != nil {
-			return "", false, false
+			return nil, false, false
 		}
 		suffix := "."
 		if len(down) > 0 {
@@ -328,7 +352,8 @@ func aliasInside(root, path string) (string, bool, bool) {
 		down = append([]string{filepath.Base(dir)}, down...)
 		dir = parent
 	}
-	var found string
+	var found []string
+	seen := map[string]bool{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -336,12 +361,14 @@ func aliasInside(root, path string) (string, bool, bool) {
 		if p != root && d.IsDir() && d.Name() == ".git" {
 			return fs.SkipDir
 		}
-		if !d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
+		// Stat follows a junction or a symlink to a directory, so that
+		// name is asked as well as the directory it reaches.
+		info, err := os.Stat(p)
 		if err != nil {
 			return err
+		}
+		if !info.IsDir() {
+			return nil
 		}
 		for _, a := range ancs {
 			if !os.SameFile(info, a.info) {
@@ -354,23 +381,24 @@ func aliasInside(root, path string) (string, bool, bool) {
 			rel = filepath.ToSlash(rel)
 			switch {
 			case rel == ".":
-				found = a.suffix
-			case a.suffix == ".":
-				found = rel
-			default:
-				found = rel + "/" + a.suffix
+				rel = a.suffix
+			case a.suffix != ".":
+				rel = rel + "/" + a.suffix
 			}
-			return errStop
+			if !seen[rel] {
+				seen[rel] = true
+				found = append(found, rel)
+			}
 		}
 		return nil
 	})
-	if errors.Is(err, errStop) {
-		return found, true, true
-	}
 	if err != nil {
-		return "", false, false
+		return nil, false, false
 	}
-	return "", false, true
+	if len(found) == 0 {
+		return nil, false, true
+	}
+	return found, true, true
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
