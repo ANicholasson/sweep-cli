@@ -65,15 +65,22 @@ func TestAStopAfterTheInfoFileLeavesTheCandidateAside(t *testing.T) {
 		}
 	})
 	info := filepath.Join(trashDir, "info", "node_modules.trashinfo")
+	abs, err := filepath.Abs(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file is created empty before its body is written. Wait until the
+	// body names the original path, which is after that write and close.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		if _, err := os.Lstat(info); err == nil {
+		text, readErr := os.ReadFile(info)
+		if readErr == nil && recordedPath(string(text), abs) {
 			break
 		}
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			t.Fatalf("the info file did not appear\nstdout %s\nstderr %s", stdout.String(), stderr.String())
+			t.Fatalf("the info file did not name the Candidate\ninfo %q\nstdout %s\nstderr %s", text, stdout.String(), stderr.String())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -98,10 +105,6 @@ func TestAStopAfterTheInfoFileLeavesTheCandidateAside(t *testing.T) {
 		t.Fatalf("files holds %d names, want none", len(entries))
 	}
 	text, err := os.ReadFile(info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	abs, err := filepath.Abs(candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
