@@ -12,6 +12,7 @@ import (
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 // Format is how a report is written. Only Table and JSON exist.
@@ -53,6 +54,10 @@ var (
 //	Git could not answer, so a path it might track is not a Candidate
 //	  /work/projects/app/node_modules
 //
+// A control character in a path or a name is written as a visible
+// escape, so it cannot change the terminal. The JSON keeps the real
+// path, escaped only as JSON requires.
+//
 // With no Candidate the table is the line "No Candidates." A Candidate with
 // no Project is grouped under "(no Project)". A Shared cache is grouped
 // under "Shared caches", apart from the Candidates beneath the Roots the
@@ -89,7 +94,7 @@ func writeConfiguration(out *bytes.Buffer, path string) {
 	if path == "" {
 		path = "none"
 	}
-	fmt.Fprintf(out, "  %s\n\n", path)
+	fmt.Fprintf(out, "  %s\n\n", visible.Text(path))
 }
 
 func table(out *bytes.Buffer, result scan.Result) {
@@ -102,7 +107,7 @@ func table(out *bytes.Buffer, result scan.Result) {
 			if i > 0 {
 				out.WriteString("\n")
 			}
-			fmt.Fprintf(out, "%s\n", g.heading)
+			fmt.Fprintf(out, "%s\n", visible.Text(g.heading))
 			columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			_, _ = fmt.Fprintln(columns, "SIZE\tKIND\tPATH\tLAST USED\tSTALE\tREASON")
 			for _, c := range g.candidates {
@@ -110,7 +115,7 @@ func table(out *bytes.Buffer, result scan.Result) {
 				if c.Stale {
 					mark = "stale"
 				}
-				_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\t%s\t%s\t%s\n", human(c.Size), c.Rule.Kind, c.Path, when(c.LastUsed), mark, c.Rule.Reason)
+				_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\t%s\t%s\t%s\n", human(c.Size), c.Rule.Kind, visible.Text(c.Path), when(c.LastUsed), mark, c.Rule.Reason)
 			}
 			_ = columns.Flush()
 		}
@@ -129,10 +134,10 @@ func writeRoots(out *bytes.Buffer, roots, added []domain.Root) {
 	out.WriteString("Roots\n")
 	for _, root := range roots {
 		if mark[root] {
-			fmt.Fprintf(out, "  %s  added by sweep\n", root)
+			fmt.Fprintf(out, "  %s  added by sweep\n", visible.Text(string(root)))
 			continue
 		}
-		fmt.Fprintf(out, "  %s\n", root)
+		fmt.Fprintf(out, "  %s\n", visible.Text(string(root)))
 	}
 	out.WriteString("\n")
 }
@@ -149,7 +154,7 @@ func writeHeldElsewhere(out *bytes.Buffer, candidates []domain.Candidate) {
 	}
 	out.WriteString("\nHeld elsewhere, so this Size may be more than a Clean gets back\n")
 	for _, p := range paths {
-		fmt.Fprintf(out, "  %s\n", p)
+		fmt.Fprintf(out, "  %s\n", visible.Text(p))
 	}
 }
 
@@ -159,7 +164,7 @@ func writeUnreadable(out *bytes.Buffer, unread []scan.Unreadable) {
 	}
 	out.WriteString("\nNot read, so the list may be short and a Size may be low\n")
 	for _, u := range unread {
-		fmt.Fprintf(out, "  %s: %v\n", u.Path, u.Err)
+		fmt.Fprintf(out, "  %s: %s\n", visible.Text(u.Path), visible.Text(fmt.Sprint(u.Err)))
 	}
 }
 
@@ -169,7 +174,7 @@ func writeUnanswered(out *bytes.Buffer, paths []string) {
 	}
 	out.WriteString("\nGit could not answer, so a path it might track is not a Candidate\n")
 	for _, p := range paths {
-		fmt.Fprintf(out, "  %s\n", p)
+		fmt.Fprintf(out, "  %s\n", visible.Text(p))
 	}
 }
 

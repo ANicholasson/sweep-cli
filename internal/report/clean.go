@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 // Clean writes what a Clean did. A Trash lists each moved Candidate under
@@ -16,7 +16,8 @@ import (
 // reclaimed. A Delete lists each removed Candidate under "Deleted" and
 // says that space was reclaimed. Each Skip is under "Skipped" with the
 // Safety rule that kept it, and each Candidate that could not be moved
-// or deleted is under "Failed".
+// or deleted is under "Failed". A control character in a path or an
+// error is written as a visible escape.
 func Clean(w io.Writer, result clean.Result) error {
 	var out bytes.Buffer
 	title, items, line := "Moved to trash", result.Trashed, "Moved to trash: %s\n"
@@ -24,7 +25,7 @@ func Clean(w io.Writer, result clean.Result) error {
 		title, items, line = "Deleted", result.Deleted, "Reclaimed: %s\n"
 	}
 	writeItems(&out, title, items, func(item clean.Item) string {
-		return item.Path
+		return visible.Text(item.Path)
 	})
 	writeSkipped(&out, result.Skipped)
 	writeFailed(&out, result.Failed)
@@ -59,7 +60,7 @@ func writeSkipped(out *bytes.Buffer, skips []clean.Skip) {
 	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "RULE\tSIZE\tPATH")
 	for _, skip := range skips {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", skip.Rule, human(skip.Size), skip.Path)
+		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", skip.Rule, human(skip.Size), visible.Text(skip.Path))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")
@@ -74,7 +75,7 @@ func writeFailed(out *bytes.Buffer, fails []clean.Failure) {
 	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "SIZE\tPATH\tERROR")
 	for _, fail := range fails {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", human(fail.Size), fail.Path, oneLine(fail.Err))
+		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", human(fail.Size), visible.Text(fail.Path), oneLine(fail.Err))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")
@@ -84,7 +85,7 @@ func oneLine(err error) string {
 	if err == nil {
 		return ""
 	}
-	return strings.ReplaceAll(err.Error(), "\n", " ")
+	return visible.Text(err.Error())
 }
 
 func amount(items []clean.Item) string {

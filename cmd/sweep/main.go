@@ -26,6 +26,7 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/system/files"
 	"github.com/ANicholasson/sweep-cli/internal/system/git"
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 const (
@@ -40,14 +41,14 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "usage: sweep")
 		_, _ = fmt.Fprintln(stderr, "       sweep scan [--json] [--no-shared-caches] [Root...]")
 		_, _ = fmt.Fprintln(stderr, "       "+cleanDryUsage)
 		_, _ = fmt.Fprintln(stderr, "       "+cleanActUsage)
 		_, _ = fmt.Fprintln(stderr, "       sweep --version")
-		flags.PrintDefaults()
+		printDefaults(flags, stderr)
 	}
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
@@ -55,7 +56,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *showVersion {
 		if _, err := fmt.Fprintln(stdout, "sweep", version()); err != nil {
-			_, _ = fmt.Fprintln(stderr, "sweep:", err)
+			say(stderr, err)
 			return incomplete
 		}
 		return done
@@ -74,7 +75,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func scanCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep scan", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "Usage of sweep scan:")
+		printDefaults(flags, stderr)
+	}
 	asJSON := flags.Bool("json", false, "print the Scan as JSON")
 	noShared := flags.Bool("no-shared-caches", false, "do not add Shared cache Roots")
 	given, err := parseInterspersed(flags, args)
@@ -92,7 +97,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 		format = report.JSON
 	}
 	if err := report.Scan(stdout, result, format); err != nil {
-		_, _ = fmt.Fprintln(stderr, "sweep:", err)
+		say(stderr, err)
 		return incomplete
 	}
 	if len(result.Unreadable) > 0 || len(result.Unanswered) > 0 {
@@ -103,10 +108,10 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 
 func cleanCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep clean", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
 	flags.Usage = func() {
 		writeCleanUsage(stderr)
-		flags.PrintDefaults()
+		printDefaults(flags, stderr)
 	}
 	dry := flags.Bool("dry-run", false, "write a Plan and remove nothing")
 	planPath := flags.String("plan", "", "file the Plan is written to, instead of the per-user cache")
@@ -551,8 +556,77 @@ func writePlan(path string, data []byte) error {
 	return nil
 }
 
-func say(stderr io.Writer, err error) {
-	_, _ = fmt.Fprintln(stderr, "sweep:", strings.ReplaceAll(err.Error(), "\n", "\nsweep: "))
+func say(w io.Writer, err error) {
+	for _, part := range errorText(err) {
+		_, _ = fmt.Fprintln(w, "sweep:", visible.Text(part))
+	}
+}
+
+// errorText splits an errors.Join into one string per error, including a
+// join wrapped by fmt.Errorf. The wrapper's prefix stays on the first
+// line. A newline inside one error stays in that string. visible.Text
+// then writes it as text, so a path cannot add a line.
+func errorText(err error) []string {
+	if err == nil {
+		return []string{""}
+	}
+	type joined interface{ Unwrap() []error }
+	if g, ok := err.(joined); ok {
+		var parts []string
+		for _, e := range g.Unwrap() {
+			if e != nil {
+				parts = append(parts, errorText(e)...)
+			}
+		}
+		if len(parts) > 0 {
+			return parts
+		}
+	}
+	type single interface{ Unwrap() error }
+	if u, ok := err.(single); ok {
+		if inner := u.Unwrap(); inner != nil {
+			if _, ok := inner.(joined); ok {
+				parts := errorText(inner)
+				full, tail := err.Error(), inner.Error()
+				if len(parts) > 0 && strings.HasSuffix(full, tail) {
+					parts[0] = strings.TrimSuffix(full, tail) + parts[0]
+					return parts
+				}
+			}
+		}
+	}
+	return []string{err.Error()}
+}
+
+// safeWriter is where a flag error is written. A newline ends a line.
+// Every other control character, including a tab, is written as text.
+// Help is not written here: its column tabs are the flag package's own.
+type safeWriter struct{ w io.Writer }
+
+func (s safeWriter) Write(p []byte) (int, error) {
+	var b strings.Builder
+	start := 0
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\n' {
+			b.WriteString(visible.Text(string(p[start:i])))
+			b.WriteByte('\n')
+			start = i + 1
+		}
+	}
+	b.WriteString(visible.Text(string(p[start:])))
+	if _, err := s.w.Write([]byte(b.String())); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// printDefaults writes the flag list to stderr itself, so the tabs that
+// pad help stay tabs. A flag error has already been written through
+// safeWriter, which escapes every tab in it.
+func printDefaults(flags *flag.FlagSet, stderr io.Writer) {
+	flags.SetOutput(stderr)
+	flags.PrintDefaults()
+	flags.SetOutput(safeWriter{stderr})
 }
 
 const (

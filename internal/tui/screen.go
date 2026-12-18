@@ -6,10 +6,14 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/width"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 const (
@@ -261,6 +265,9 @@ type drawn struct {
 	text string
 	kind kind
 	keep bool
+	// tail is the path cell at the end of text. A cut shortens only that
+	// cell and keeps the columns before it. The end of the path stays.
+	tail string
 }
 
 func (s Screen) Text() string {
@@ -317,8 +324,8 @@ func (s Screen) Page(width, height int) string {
 		bodyBudget = remaining
 	}
 	diag = fitDiag(diag, remaining-bodyBudget)
-	window := clipLines(texts(windowAround(body, hi, bodyBudget)), width)
-	parts := append(append(window, clipLines(texts(footer), width)...), clipLines(texts(diag), width)...)
+	window := clipLines(windowAround(body, hi, bodyBudget), width)
+	parts := append(append(window, clipLines(footer, width)...), clipLines(diag, width)...)
 	return strings.Join(parts, "\n") + "\n"
 }
 
@@ -328,7 +335,7 @@ func (s Screen) bodyLines() []drawn {
 		if i > 0 {
 			lines = append(lines, drawn{kind: gap})
 		}
-		lines = append(lines, drawn{text: g.heading, kind: heading})
+		lines = append(lines, drawn{text: visible.Text(g.heading), kind: heading})
 		var buf strings.Builder
 		columns := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 		var indexes []int
@@ -344,6 +351,9 @@ func (s Screen) bodyLines() []drawn {
 		}
 		for j, text := range rendered {
 			line := drawn{text: text, kind: candidate}
+			if j < len(g.rows) {
+				line.tail = shownPath(g.rows[j].candidate)
+			}
 			if j < len(indexes) && s.choose[s.at] == indexes[j] {
 				line.keep = true
 			}
@@ -396,11 +406,16 @@ func (s Screen) reviewBody() []drawn {
 	columns := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "SIZE\tPATH")
 	for _, c := range rows {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(c.Size), c.Path)
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(c.Size), visible.Text(c.Path))
 	}
 	_ = columns.Flush()
-	for _, text := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
-		lines = append(lines, drawn{text: text})
+	rendered := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	for i, text := range rendered {
+		line := drawn{text: text}
+		if i > 0 && i-1 < len(rows) {
+			line.tail = visible.Text(rows[i-1].Path)
+		}
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -424,10 +439,115 @@ func (s Screen) outcomeBody() []drawn {
 		return []drawn{{text: "Nothing."}}
 	}
 	var lines []drawn
+	var table reportColumns
 	for _, line := range strings.Split(text, "\n") {
+		switch line {
+		case "Moved to trash", "Deleted", "Skipped", "Failed", "":
+			table = reportColumns{}
+			lines = append(lines, drawn{text: line})
+			continue
+		}
+		if cols, ok := measureHeader(line); ok {
+			table = cols
+			lines = append(lines, drawn{text: line})
+			continue
+		}
+		if path, ok := table.path(line); ok {
+			lines = append(lines, drawn{text: line, tail: path})
+			continue
+		}
 		lines = append(lines, drawn{text: line})
 	}
 	return lines
+}
+
+// reportColumns is where the path cell starts in one Clean report table,
+// counted in runes. The tab writer aligns a column by rune count, so the
+// header and every row share those rune positions. A path that contains
+// two spaces or a multibyte character stays one path.
+type reportColumns struct {
+	pathAt int
+	errAt  int
+	on     bool
+}
+
+func measureHeader(line string) (reportColumns, bool) {
+	pathAt := wordAt(line, "PATH")
+	if pathAt < 0 {
+		return reportColumns{}, false
+	}
+	words := strings.Join(strings.Fields(line), " ")
+	switch words {
+	case "SIZE PATH", "RULE SIZE PATH", "SIZE PATH ERROR":
+		return reportColumns{pathAt: pathAt, errAt: wordAt(line, "ERROR"), on: true}, true
+	default:
+		return reportColumns{}, false
+	}
+}
+
+// wordAt is the rune index where word starts, or -1. The words of a header
+// are ASCII, and the spaces between columns are one rune each.
+func wordAt(line, word string) int {
+	runes := 0
+	i := 0
+	for i < len(line) {
+		for i < len(line) && line[i] == ' ' {
+			i++
+			runes++
+		}
+		if i >= len(line) {
+			return -1
+		}
+		j := i
+		for j < len(line) && line[j] != ' ' {
+			j++
+		}
+		if line[i:j] == word {
+			return runes
+		}
+		runes += utf8.RuneCountInString(line[i:j])
+		i = j
+	}
+	return -1
+}
+
+func (c reportColumns) path(line string) (string, bool) {
+	if !c.on || line == "" || line == "Nothing." || c.pathAt < 0 {
+		return "", false
+	}
+	if strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
+		return "", false
+	}
+	start, ok := runeToByte(line, c.pathAt)
+	if !ok || start >= len(line) {
+		return "", false
+	}
+	if c.errAt < 0 {
+		return line[start:], true
+	}
+	end, ok := runeToByte(line, c.errAt)
+	if !ok || end <= start {
+		return "", false
+	}
+	return strings.TrimRight(line[start:end], " "), true
+}
+
+// runeToByte is the byte index of rune n in s. n equal to the number of
+// runes is the end of s.
+func runeToByte(s string, n int) (int, bool) {
+	if n < 0 {
+		return 0, false
+	}
+	i := 0
+	for i < len(s) {
+		if n == 0 {
+			return i, true
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		n--
+	}
+	return len(s), n == 0
 }
 
 func (s Screen) outcomeFoot() []drawn {
@@ -447,8 +567,8 @@ func pageAround(body, footer []drawn, focus, width, height int) string {
 		budget = 0
 	}
 	body = markFocus(body, focus)
-	window := clipLines(texts(windowFrom(body, focus, budget)), width)
-	parts := append(window, clipLines(texts(foot), width)...)
+	window := clipLines(windowFrom(body, focus, budget), width)
+	parts := append(window, clipLines(foot, width)...)
 	return strings.Join(parts, "\n") + "\n"
 }
 
@@ -493,7 +613,7 @@ func (s Screen) diagLines() []drawn {
 	}
 	lines := []drawn{{kind: gap}, {text: notRead}}
 	for _, u := range s.unread {
-		lines = append(lines, drawn{text: fmt.Sprintf("  %s: %v", u.Path, u.Err)})
+		lines = append(lines, drawn{text: fmt.Sprintf("  %s: %s", visible.Text(u.Path), visible.Text(fmt.Sprint(u.Err)))})
 	}
 	return lines
 }
@@ -596,7 +716,7 @@ func windowAround(lines []drawn, hi, budget int) []drawn {
 func texts(lines []drawn) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = line.text
+		out[i] = visible.Text(line.text)
 	}
 	return out
 }
@@ -605,23 +725,176 @@ func joinDrawn(lines []drawn) string {
 	return strings.Join(texts(lines), "\n") + "\n"
 }
 
-func clipLines(lines []string, width int) []string {
+func clipLines(lines []drawn, width int) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = clip(line, width)
+		out[i] = clipOne(line, width)
 	}
 	return out
 }
 
-func clip(s string, width int) string {
-	r := []rune(s)
-	if len(r) <= width {
+// clipOne shortens a line to cols columns. A row cuts only its path cell,
+// so the Size, the Kind and Last used stay, and the path keeps its end.
+// A wide character counts as the columns it takes. A key hint or a Reason
+// keeps its opening words.
+func clipOne(line drawn, cols int) string {
+	s := visible.Text(line.text)
+	tail := visible.Text(line.tail)
+	if tail != "" {
+		if i := strings.Index(s, tail); i >= 0 {
+			return clipRow(s[:i], tail, s[i+len(tail):], cols)
+		}
+	}
+	return clip(s, cols)
+}
+
+// clipRow keeps the columns before the path. The path is cut to the room
+// that is left, and it keeps its end. Text after the path, such as a
+// failure's error, uses only the columns that remain.
+func clipRow(prefix, path, after string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	if columns(prefix)+columns(path)+columns(after) <= cols {
+		return prefix + path + after
+	}
+	if columns(prefix) >= cols {
+		// The columns before the path already fill the screen. Keep their
+		// start, which is the tick, the Size and the Kind.
+		if cols <= 3 {
+			return prefixColumns(prefix, cols)
+		}
+		return prefixColumns(prefix, cols-3) + "..."
+	}
+	room := cols - columns(prefix)
+	shown := fitEnd(path, room)
+	rest := room - columns(shown)
+	if rest <= 0 || after == "" {
+		return prefix + shown
+	}
+	if columns(after) <= rest {
+		return prefix + shown + after
+	}
+	if rest <= 3 {
+		return prefix + shown + prefixColumns(after, rest)
+	}
+	return prefix + shown + prefixColumns(after, rest-3) + "..."
+}
+
+// fitEnd shortens path to room columns and keeps its end.
+func fitEnd(path string, room int) string {
+	if columns(path) <= room {
+		return path
+	}
+	// One to three columns cannot hold "..." and any of the path. The end
+	// is what tells two paths apart, so those columns show the end.
+	if room <= 3 {
+		return suffixColumns(path, room)
+	}
+	return "..." + suffixColumns(path, room-3)
+}
+
+// clip shortens s to cols columns on a terminal. A path that is the whole
+// line keeps its end. A key hint or a Reason keeps its opening words.
+func clip(s string, cols int) string {
+	if columns(s) <= cols {
 		return s
 	}
-	if width <= 3 {
-		return string(r[:width])
+	if cols <= 0 {
+		return ""
 	}
-	return string(r[:width-3]) + "..."
+	if cols <= 3 {
+		if pathLine(s) {
+			return suffixColumns(s, cols)
+		}
+		return prefixColumns(s, cols)
+	}
+	if !pathLine(s) {
+		return prefixColumns(s, cols-3) + "..."
+	}
+	head := markerColumns(s)
+	if head > cols-3 {
+		head = cols - 3
+	}
+	return prefixColumns(s, head) + "..." + suffixColumns(s, cols-3-head)
+}
+
+// pathLine reports whether the end of s is a path. The key hint starts
+// with j/k and is not a path, even though it contains a slash.
+func pathLine(s string) bool {
+	if strings.HasPrefix(s, "j/k ") {
+		return false
+	}
+	if strings.HasPrefix(s, "> [") || strings.HasPrefix(s, "  [") || strings.HasPrefix(s, "sweep: ") {
+		return true
+	}
+	return strings.Contains(s, "/") || strings.Contains(s, `\`)
+}
+
+func markerColumns(s string) int {
+	if len(s) >= 5 && (strings.HasPrefix(s, "> [") || strings.HasPrefix(s, "  [")) {
+		return 5
+	}
+	// The list note starts with this word, and the path is the rest of the line.
+	if strings.HasPrefix(s, "sweep: ") {
+		return len("sweep: ")
+	}
+	if strings.HasPrefix(s, "> ") || strings.HasPrefix(s, "  ") {
+		return 2
+	}
+	return 0
+}
+
+func columns(s string) int {
+	n := 0
+	for _, r := range s {
+		n += runeColumns(r)
+	}
+	return n
+}
+
+func runeColumns(r rune) int {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func prefixColumns(s string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		w := runeColumns(r)
+		if n+w > cols {
+			break
+		}
+		b.WriteRune(r)
+		n += w
+	}
+	return b.String()
+}
+
+func suffixColumns(s string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	n := 0
+	i := len(runes)
+	for i > 0 {
+		w := runeColumns(runes[i-1])
+		if n+w > cols {
+			break
+		}
+		n += w
+		i--
+	}
+	return string(runes[i:])
 }
 
 func (s *Screen) move(delta int) {
@@ -737,10 +1010,10 @@ func shownPath(c domain.Candidate) string {
 	if c.Project != "" {
 		rel, err := filepath.Rel(c.Project, c.Path)
 		if err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-			return rel
+			return visible.Text(rel)
 		}
 	}
-	return c.Path
+	return visible.Text(c.Path)
 }
 
 func box(picked bool) string {

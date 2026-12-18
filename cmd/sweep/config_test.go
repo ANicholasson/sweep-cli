@@ -387,6 +387,43 @@ func ignoredPath(t *testing.T, path string, hidden []string) bool {
 	return false
 }
 
+func TestTwoConfigurationErrorsAreTwoLines(t *testing.T) {
+	b := build(t)
+	b.config = t.TempDir()
+	file := writeConfig(t, b.config, "delete = true\nstale_days = \"x\"\n")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	for _, args := range [][]string{
+		{"scan"},
+		{"clean", "--dry-run", "--plan", planPath},
+	} {
+		got := b.run(t, t.TempDir(), args...)
+		if got.status != 2 || got.stdout != "" {
+			t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, got.status, got.stdout, got.stderr)
+		}
+		if strings.Contains(got.stderr, `\n`) {
+			t.Fatalf("%v folded the errors onto one line: %q", args, got.stderr)
+		}
+		var namedDelete, namedDays bool
+		for _, line := range strings.Split(strings.TrimRight(got.stderr, "\n"), "\n") {
+			if line == "" {
+				continue
+			}
+			if !strings.HasPrefix(line, "sweep: ") {
+				t.Errorf("%v line %q does not start with sweep:", args, line)
+			}
+			if strings.Contains(line, file) && strings.Contains(line, `unknown key "delete"`) {
+				namedDelete = true
+			}
+			if strings.Contains(line, `key "stale_days"`) && !strings.Contains(line, "delete") {
+				namedDays = true
+			}
+		}
+		if !namedDelete || !namedDays {
+			t.Fatalf("%v stderr = %q, want two lines, one for delete and one for stale_days", args, got.stderr)
+		}
+	}
+}
+
 func seen(t *testing.T, out scanJSON, path string) bool {
 	t.Helper()
 	for _, c := range out.Candidates {

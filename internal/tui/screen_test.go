@@ -1,16 +1,20 @@
 package tui_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
+	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/report"
 	"github.com/ANicholasson/sweep-cli/internal/tui"
 )
 
@@ -244,8 +248,26 @@ func TestANarrowTerminalKeepsTheTick(t *testing.T) {
 			t.Errorf("line is %d columns: %q", len([]rune(line)), line)
 		}
 	}
-	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "picked\n") {
-		t.Fatalf("the tick or the total was clipped away:\n%s", page)
+	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "1.0 KiB") || !strings.Contains(page, "Dependencies") || !strings.Contains(page, "picked\n") {
+		t.Fatalf("the tick, the Size, the Kind or the total was clipped away:\n%s", page)
+	}
+	if !strings.Contains(page, "j/k move") {
+		t.Fatalf("the keys lost their opening words:\n%s", page)
+	}
+}
+
+func TestANarrowReasonKeepsItsOpeningWords(t *testing.T) {
+	reason := "The compiler writes this directory again from the sources and the lockfile."
+	screen := tui.New(scan.Result{
+		Candidates: []domain.Candidate{candidate("/work/app", "/work/app/node_modules", domain.BuildOutput, reason, 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},
+		DockerData: domain.Reported(0),
+	})
+	page := screen.Page(40, 20)
+	if !strings.Contains(page, "The compiler writes") || !strings.Contains(page, "j/k move") {
+		t.Fatalf("a narrow line dropped its opening words:\n%s", page)
+	}
+	if strings.Contains(page, "lockfile.") {
+		t.Fatalf("the Reason was not cut:\n%s", page)
 	}
 }
 
@@ -639,6 +661,170 @@ func TestAShortReviewAndOutcomeScrollToEveryLine(t *testing.T) {
 	if !strings.Contains(page, "/work/app/out/00") || strings.Contains(page, "/work/stuck") {
 		t.Fatalf("k did not return to the first moved path:\n%s", page)
 	}
+}
+
+func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
+	const width = 80
+	stem := strings.Repeat("Ａ", 50)
+	one := candidate("/work", "/work/"+stem+"甲", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	two := candidate("/work", "/work/"+stem+"乙", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	screen := tui.New(scan.Result{Candidates: []domain.Candidate{one, two}, DockerData: domain.Reported(0)})
+
+	page := screen.Page(width, 40)
+	assertColumns(t, page, width)
+	if !strings.Contains(page, "甲") || !strings.Contains(page, "乙") {
+		t.Fatalf("the ends of the paths are gone:\n%s", page)
+	}
+	row := lineContaining(t, page, "甲")
+	if strings.Contains(row, stem) {
+		t.Fatalf("the row was not cut:\n%s", row)
+	}
+	if !strings.Contains(row, "1.0 KiB") || !strings.Contains(row, "Dependencies") || !strings.Contains(row, "2026-09-01 00:00:00Z") {
+		t.Fatalf("a cut path dropped the Size, the Kind or Last used:\n%s", row)
+	}
+
+	if screen.Press([]byte("\r")) != tui.Review {
+		t.Fatal("enter did not open the review")
+	}
+	review := screen.Page(width, 24)
+	assertColumns(t, review, width)
+	if !strings.Contains(review, "甲") || !strings.Contains(review, "乙") {
+		t.Fatalf("the review lost the ends of the paths:\n%s", review)
+	}
+	reviewRow := lineContaining(t, review, "甲")
+	if !strings.Contains(reviewRow, "1.0 KiB") || strings.Contains(reviewRow, stem) {
+		t.Fatalf("the review cut the Size or kept the whole path:\n%s", reviewRow)
+	}
+}
+
+func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
+	const width = 80
+	gap := strings.Repeat("a  ", 40)
+	skipPath := "/work/" + gap + "kept"
+	failPath := "/work/" + gap + "stuck"
+	var buf bytes.Buffer
+	if err := report.Clean(&buf, clean.Result{
+		Skipped: []clean.Skip{{
+			Item: clean.Item{Path: skipPath, Size: 1024},
+			Rule: clean.Fingerprint,
+		}},
+		Failed: []clean.Failure{{
+			Item: clean.Item{Path: failPath, Size: 2048},
+			Err:  errors.New("the trash refused it"),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
+	screen.ShowOutcome(buf.String())
+	page := screen.Page(width, 24)
+	assertColumns(t, page, width)
+	skip := lineContaining(t, page, "kept")
+	if !strings.Contains(skip, "Fingerprint rule") || !strings.Contains(skip, "1.0 KiB") || strings.Contains(skip, gap) {
+		t.Fatalf("the Skip lost its rule, its Size, or its path end:\n%s", skip)
+	}
+	failed := lineContaining(t, page, "stuck")
+	if !strings.Contains(failed, "2.0 KiB") || strings.Contains(failed, gap) {
+		t.Fatalf("the failure lost its Size or its path end:\n%s", failed)
+	}
+}
+
+func TestAMultibyteFailedPathStaysWhole(t *testing.T) {
+	const width = 80
+	gap := strings.Repeat("甲", 40)
+	failPath := "/work/" + gap + "末"
+	var buf bytes.Buffer
+	if err := report.Clean(&buf, clean.Result{
+		Failed: []clean.Failure{{
+			Item: clean.Item{Path: failPath, Size: 2048},
+			Err:  errors.New("the trash refused it"),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
+	screen.ShowOutcome(buf.String())
+	page := screen.Page(width, 24)
+	assertColumns(t, page, width)
+	for _, line := range strings.Split(page, "\n") {
+		if !utf8.ValidString(line) {
+			t.Fatalf("a cut split a rune: %q", line)
+		}
+	}
+	row := lineContaining(t, page, "末")
+	if !strings.Contains(row, "2.0 KiB") || strings.Contains(row, gap) {
+		t.Fatalf("the failure lost its Size or its path end:\n%s", row)
+	}
+}
+
+func TestATightPathKeepsItsEnd(t *testing.T) {
+	const width = 54
+	stem := strings.Repeat("n", 40)
+	one := candidate("/work", "/work/"+stem+"aa", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	two := candidate("/work", "/work/"+stem+"zz", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	screen := tui.New(scan.Result{Candidates: []domain.Candidate{one, two}, DockerData: domain.Reported(0)})
+	page := screen.Page(width, 30)
+	assertColumns(t, page, width)
+	row := lineContaining(t, page, "aa")
+	other := lineContaining(t, page, "zz")
+	if strings.Contains(row, stem) || strings.Contains(other, stem) {
+		t.Fatalf("a tight path kept its start:\n%s", page)
+	}
+	if !strings.Contains(row, "1.0 KiB") || !strings.Contains(row, "Dependencies") || !strings.Contains(other, "1.0 KiB") {
+		t.Fatalf("a tight path dropped the Size or the Kind:\n%s", page)
+	}
+}
+
+func TestTheScreenDoesNotSendAControlCharacter(t *testing.T) {
+	const raw = "\x1b[2J"
+	project := "/work/" + raw
+	path := project + "/node_modules"
+	screen := tui.New(scan.Result{
+		Candidates: []domain.Candidate{candidate(project, path, domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},
+		DockerData: domain.Reported(0),
+		Unreadable: []scan.Unreadable{{Path: project + "/locked", Err: errors.New("open " + raw)}},
+	})
+	assertEscaped(t, screen.Text())
+	if screen.Press([]byte("\r")) != tui.Review {
+		t.Fatal("enter did not open the review")
+	}
+	assertEscaped(t, screen.Text())
+	assertEscaped(t, screen.Page(80, 24))
+}
+
+func assertColumns(t *testing.T, page string, width int) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimRight(page, "\n"), "\n") {
+		if n := terminalColumns(line); n > width {
+			t.Errorf("line is %d columns, want at most %d: %q", n, width, line)
+		}
+	}
+}
+
+func assertEscaped(t *testing.T, text string) {
+	t.Helper()
+	if strings.Contains(text, "\x1b") {
+		t.Fatalf("the screen sent a control byte:\n%q", text)
+	}
+	if !strings.Contains(text, `\x1b[2J`) {
+		t.Fatalf("the screen hid the name:\n%s", text)
+	}
+}
+
+// terminalColumns is the width of s on a terminal for the runes these tests
+// draw. A fullwidth letter or a CJK ideograph takes two columns. The rest
+// of these drawings is ASCII and takes one.
+func terminalColumns(s string) int {
+	n := 0
+	for _, r := range s {
+		switch {
+		case r >= 0xFF01 && r <= 0xFF60, r >= 0x4E00 && r <= 0x9FFF:
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func TestQuittingTheReviewWritesNothing(t *testing.T) {
