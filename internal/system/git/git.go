@@ -109,6 +109,13 @@ func (l Local) ask(path string) safety.State {
 // repository nested inside it, so the worktree's own tracked files do not
 // count as that nested repository's.
 func (l Local) askNearest(path string) (safety.State, string, bool) {
+	// git and EvalSymlinks do not follow a Windows junction, so a path
+	// through one fails closed. The directory it names is the one to ask.
+	if resolved, followed, ok := withoutJunctions(path); !ok {
+		return safety.Unknown, "", false
+	} else if followed {
+		path = resolved
+	}
 	out, err := l.git(path, "ls-files", "-z")
 	if err != nil {
 		return notRepository(err, path), "", true
@@ -117,14 +124,21 @@ func (l Local) askNearest(path string) (safety.State, string, bool) {
 	if !ok || skipped {
 		return safety.Unknown, "", false
 	}
-	if len(bytes.Trim(out, "\x00")) != 0 {
-		return safety.Tracked, top, true
+	listed := len(bytes.Trim(out, "\x00")) != 0
+	// On a case-folding filesystem the plain listing is not the only
+	// question. A failure there is Unknown even when the listing already
+	// showed a file. On Linux the listing is the answer.
+	if foldCase() {
+		folded, ok := l.caseTracked(top, path)
+		if !ok {
+			return safety.Unknown, top, false
+		}
+		if folded || listed {
+			return safety.Tracked, top, true
+		}
+		return safety.Untracked, top, true
 	}
-	folded, ok := l.caseTracked(top, path)
-	if !ok {
-		return safety.Unknown, top, false
-	}
-	if folded {
+	if listed {
 		return safety.Tracked, top, true
 	}
 	return safety.Untracked, top, true
@@ -206,7 +220,7 @@ func (l Local) toplevel(dir string) (string, bool) {
 	if line == "" || strings.Contains(line, "\n") {
 		return "", false
 	}
-	top, err := filepath.EvalSymlinks(line)
+	top, err := evalOpened(line)
 	if err != nil {
 		return "", false
 	}
@@ -225,7 +239,20 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 		return false, true
 	}
 	// One directory can have several names. The index may use any of them.
-	return l.anyListed(repo, rels)
+	hit, ok := l.anyListed(repo, rels)
+	if !ok || hit || runtime.GOOS != "windows" {
+		return hit, ok
+	}
+	// A junction is another name, and it may be the one in the index.
+	// The spelling above is the path git could open.
+	more, inside, ok := junctionNames(repo, path)
+	if !ok {
+		return false, false
+	}
+	if !inside {
+		return false, true
+	}
+	return l.anyListed(repo, more)
 }
 
 func (l Local) anyListed(repo string, rels []string) (bool, bool) {
@@ -265,13 +292,17 @@ func (l Local) listed(repo, rel string) (bool, bool) {
 }
 
 func relUnder(top, path string) (rels []string, inside, ok bool) {
-	topReal, err := filepath.EvalSymlinks(top)
-	if err != nil {
-		return nil, false, false
-	}
-	pathReal, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, false, false
+	topReal, topErr := evalOpened(top)
+	pathReal, pathErr := evalOpened(path)
+	if topErr != nil || pathErr != nil {
+		root, target := top, path
+		if topErr == nil {
+			root = topReal
+		}
+		if pathErr == nil {
+			target = pathReal
+		}
+		return sameTree(root, target)
 	}
 	topReal = filepath.Clean(topReal)
 	pathReal = filepath.Clean(pathReal)
@@ -403,6 +434,87 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 	return found, true, true
 }
 
+// junctionNames reports every junction inside root that is path, or a
+// parent of path, under another name. A symlink is not one of those names.
+// A broken symlink does not fail the walk. A search that cannot be finished
+// is not an answer.
+func junctionNames(root, path string) ([]string, bool, bool) {
+	type ancestor struct {
+		info   os.FileInfo
+		suffix string
+	}
+	var ancs []ancestor
+	dir := path
+	var down []string
+	for {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return nil, false, false
+		}
+		suffix := "."
+		if len(down) > 0 {
+			suffix = strings.Join(down, "/")
+		}
+		ancs = append(ancs, ancestor{info, suffix})
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		down = append([]string{filepath.Base(dir)}, down...)
+		dir = parent
+	}
+	var found []string
+	seen := map[string]bool{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p != root && d.IsDir() && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		// Only a junction is another name here. A symlink, including a
+		// broken one, is not, and it does not stop the walk.
+		if d.Type()&fs.ModeSymlink != 0 || d.Type()&fs.ModeIrregular == 0 {
+			return nil
+		}
+		info, ok, err := followedDir(p, d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		for _, a := range ancs {
+			if !os.SameFile(info, a.info) {
+				continue
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			switch {
+			case rel == ".":
+				rel = a.suffix
+			case a.suffix != ".":
+				rel = rel + "/" + a.suffix
+			}
+			if !seen[rel] {
+				seen[rel] = true
+				found = append(found, rel)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, false
+	}
+	if len(found) == 0 {
+		return nil, false, true
+	}
+	return found, true, true
+}
+
 // followedDir is the directory p names. A symlink is not one, including a
 // broken symlink and a symlink whose target is a directory. A Windows
 // junction is the directory it reaches. Anything else that is not a
@@ -437,6 +549,93 @@ func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
 		return nil, false, nil
 	}
 	return followed, true, nil
+}
+
+// withoutJunctions follows Windows junctions in path so the result is a
+// directory Stat and git can open. Symlinks stay as the caller spelled
+// them. A target Stat cannot open is left in place. ok is false when the
+// walk cannot be finished.
+func withoutJunctions(path string) (resolved string, followed, ok bool) {
+	if runtime.GOOS != "windows" {
+		return path, false, true
+	}
+	current := path
+	for hops := 0; hops < 255; hops++ {
+		next, did, err := followJunction(current)
+		if err != nil {
+			return "", false, false
+		}
+		if !did {
+			return current, followed, true
+		}
+		current = next
+		followed = true
+	}
+	return "", false, false
+}
+
+// followJunction returns path with its first junction replaced by the
+// directory that junction names. did is false when path has none.
+func followJunction(path string) (string, bool, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false, err
+	}
+	vol := filepath.VolumeName(abs)
+	rest := strings.Trim(abs[len(vol):], `/\`)
+	var parts []string
+	if rest != "" {
+		parts = strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || r == '\\' })
+	}
+	cur := vol
+	if vol != "" && !strings.HasSuffix(vol, `\`) && !strings.HasSuffix(vol, `/`) {
+		cur += `\`
+	}
+	for i, part := range parts {
+		next := filepath.Join(cur, part)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return "", false, nil
+		}
+		mode := info.Mode()
+		if mode&os.ModeSymlink != 0 || mode&fs.ModeIrregular == 0 {
+			cur = next
+			continue
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			cur = next
+			continue
+		}
+		target = ntToDOS(target)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cur, target)
+		}
+		st, err := os.Stat(target)
+		if err != nil || !st.IsDir() {
+			cur = next
+			continue
+		}
+		resolved := target
+		for _, restPart := range parts[i+1:] {
+			resolved = filepath.Join(resolved, restPart)
+		}
+		return resolved, true, nil
+	}
+	return "", false, nil
+}
+
+// evalOpened is path with junctions followed and symlinks evaluated. A
+// junction target stays a path Stat can open.
+func evalOpened(path string) (string, error) {
+	opened, followed, ok := withoutJunctions(path)
+	if !ok {
+		return "", errors.New("git: path")
+	}
+	if followed {
+		path = opened
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // ntToDOS turns a junction target from the NT namespace into a path Stat
@@ -540,11 +739,11 @@ func (l Local) workTree(path string) (top string, skipped, ok bool) {
 	if err != nil {
 		return "", false, false
 	}
-	top, err = filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	top, err = evalOpened(strings.TrimSpace(string(out)))
 	if err != nil {
 		return "", true, true
 	}
-	dir, err := filepath.EvalSymlinks(path)
+	dir, err := evalOpened(path)
 	if err != nil {
 		return "", true, true
 	}
@@ -582,7 +781,7 @@ func samePath(a, b string) bool {
 }
 
 func gitAbove(path string) (present, unchecked bool) {
-	dir, err := filepath.EvalSymlinks(path)
+	dir, err := evalOpened(path)
 	if err != nil {
 		return false, true
 	}
