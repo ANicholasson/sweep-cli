@@ -4,6 +4,8 @@ The property is that a Candidate that changed since the Plan is never removed.
 
 The model is one Candidate. A Clean judges each Candidate on its own. The other actor can change the Candidate while it is still on disk, before the Plan, after the Plan, after the re-check, and after a Skip.
 
+The check models the steps of a Clean. It does not read the code. It takes as given that nothing changes a tree once it is renamed aside. It shows that the order of the steps is sound. It does not show that the code is.
+
 Re-run `go run ./tools/fingerprint` when the clean feature changes. It exits 0. `go run ./tools/fingerprint -twostep` is the old two-step model and exits 1.
 
 ## Rename-aside model
