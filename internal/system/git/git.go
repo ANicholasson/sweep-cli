@@ -626,7 +626,11 @@ func (l Local) readRepoIndex(repo string) *indexedRepo {
 		if len(rec) == 0 {
 			continue
 		}
-		for _, d := range dirPrefixes(repo, string(rec)) {
+		prefixes, err := dirPrefixes(repo, string(rec))
+		if err != nil {
+			return &indexedRepo{err: err}
+		}
+		for _, d := range prefixes {
 			if seen[d.rel] {
 				continue
 			}
@@ -641,11 +645,12 @@ func (l Local) readRepoIndex(repo string) *indexedRepo {
 // including one junction inside another, and the index spelling is kept. A
 // symlink stops the path: it is not a directory name, and neither is anything
 // under it. A missing component or a broken symlink stops the path and is
-// not a failed read.
-func dirPrefixes(repo, relFile string) []indexedDir {
+// not a failed read. A permission or I/O error is a failed read: the names
+// found so far are not an answer that the rest is absent.
+func dirPrefixes(repo, relFile string) ([]indexedDir, error) {
 	parts := strings.FieldsFunc(relFile, func(r rune) bool { return r == '/' || r == '\\' })
 	if len(parts) < 2 {
-		return nil
+		return nil, nil
 	}
 	var out []indexedDir
 	cur := repo
@@ -658,25 +663,37 @@ func dirPrefixes(repo, relFile string) []indexedDir {
 			rel += "/" + part
 		}
 		info, err := os.Lstat(cur)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return out
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return out, nil
+			}
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return out, nil
 		}
 		var id os.FileInfo
 		switch {
 		case info.Mode()&fs.ModeIrregular != 0:
 			st, err := os.Stat(cur)
-			if err != nil || !st.IsDir() {
-				return out
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return out, nil
+				}
+				return nil, err
+			}
+			if !st.IsDir() {
+				return out, nil
 			}
 			id = st
 		case info.IsDir():
 			id = info
 		default:
-			return out
+			return out, nil
 		}
 		out = append(out, indexedDir{info: id, rel: rel})
 	}
-	return out
+	return out, nil
 }
 
 // followedDir is the directory p names. A symlink is not one, including a
