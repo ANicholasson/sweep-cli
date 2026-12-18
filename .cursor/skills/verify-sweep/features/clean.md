@@ -1,6 +1,6 @@
 # Clean carries out a Plan
 
-`sweep clean --plan <file>` moves exactly the Candidates in that Plan to the trash. It re-checks the Git rule and the Root rule, renames the Candidate aside inside its Root, and re-checks the Fingerprint of that moved tree. A Git or Root failure is a Skip, and nothing inside it is touched. A Fingerprint mismatch moves the Candidate back, and nothing inside it is removed. A Candidate the trash cannot take stays in place. The summary says the moved space was moved to trash. On Windows the trash is the Recycle Bin, unless `XDG_DATA_HOME` names a directory, in which case that directory is used.
+`sweep clean --plan <file>` moves exactly the Candidates in that Plan to the trash. It reads the Configuration first and obeys the Ignore paths in force when it runs, not when the Plan was written. A rejected Configuration stops the Clean before anything is moved. A Candidate that is an Ignore path, is beneath one, or holds one is Withheld: left in place, reported with that Ignore path, not renamed aside. It re-checks the Git rule and the Root rule, renames the Candidate aside inside its Root, and re-checks the Fingerprint of that moved tree. A Git or Root failure is a Skip, and nothing inside it is touched. A Fingerprint mismatch moves the Candidate back, and nothing inside it is removed. A Candidate the trash cannot take stays in place. The summary says the moved space was moved to trash. On Windows the trash is the Recycle Bin, unless `XDG_DATA_HOME` names a directory, in which case that directory is used.
 
 ## Sub-features
 
@@ -9,6 +9,7 @@
 - `link` skips a Candidate whose parent was swapped for a Link.
 - `malformed` refuses a Plan that is not version 1 and leaves the Fixture untouched.
 - `stuck` reports a failure when the trash cannot be created and leaves the Candidates in place.
+- `ignore` leaves a Candidate that an Ignore path now keeps, and refuses a rejected Configuration before anything is moved.
 
 ## How to get to it (user POV)
 
@@ -17,6 +18,7 @@
 - Swap a directory above a Candidate for a Link between the two, then run the Clean.
 - Point `sweep clean --plan` at a file that is not a Plan.
 - Point the trash at a file, so a move cannot create it, then run the Clean.
+- Write a Plan, then add an Ignore path that is the Candidate, and run the Clean. Write a rejected Configuration and run the Clean again.
 
 ## Driving it with sweep-verify
 
@@ -35,6 +37,7 @@ Preconditions:
 - **Trash behind a Link.** On Linux and Windows, point `XDG_DATA_HOME` at a Link to a real directory. On Windows, `AppData` stays `$RUN/scratch/config`. On macOS, point `HOME` at that Link. Dry-run the default Plan, then Clean it. Exit status `0`. stdout does not contain `not a directory`. `projects/stale-app/node_modules` is gone from where it was and is under the real directory the Link leads to, and a file from it can be put back.
 - **Link above a Root.** `ln -s "$RUN/fixture" "$RUN/scratch/fx"`. From `$RUN/scratch/fx/projects/web-app`, with `PWD` set to that directory, run `"$H" run "$RUN" clean-root-link/dry -C "$RUN/scratch/fx/projects/web-app" -- clean --dry-run --plan "$RUN/scratch/root-link.json" --pick node_modules`. Exit status `0`. The Plan root is that spelled directory, not `$RUN/fixture/projects/web-app`. Run `"$H" run "$RUN" clean-root-link/move -C "$RUN/scratch/fx/projects/web-app" -- clean --plan "$RUN/scratch/root-link.json"`. Exit status `0`. stdout contains `Moved to trash:` and does not contain `not a directory` or `reclaimed`. `projects/web-app/node_modules` is under the trash and can be put back, and `fake-alpha/index.js` is the same file.
 - **Trash refused.** On Linux and Windows, point `XDG_DATA_HOME` at a file inside the Fixture. On Windows, `AppData` stays `$RUN/scratch/config`. On macOS, `HOME` is a directory and `$HOME/.Trash` is a file. Dry-run a Plan, then Clean it. Exit status `1`. stdout contains `Failed` and does not contain `reclaimed`. Every Candidate in the Plan is still in place. Every Trap is still in place.
+- **Ignore path added after the Plan.** In `$RUN/scratch/hold`, make `app/package.json` and `app/node_modules/keep/precious.txt`, each last modified in 2020. Point the configuration directory at `$RUN/scratch/config` and the trash at `$RUN/scratch/trash`. Run `"$H" run "$RUN" clean-ignore/dry -C "$RUN/scratch/hold" -- clean --dry-run --all --no-shared-caches --plan "$RUN/scratch/hold-plan.json" app`. Exit status `0`, stderr empty. stdout contains `1 Candidate in the Plan`. `fixture-changes.txt` is empty. Write `ignore = ['$RUN/scratch/hold/app/node_modules']` into the configuration file. Run `"$H" run "$RUN" clean-ignore/scan -C "$RUN/scratch/hold" -- scan --no-shared-caches app`. Exit status `0`. stdout contains `No Candidates.`. Run `"$H" run "$RUN" clean-ignore/move -C "$RUN/scratch/hold" -- clean --plan "$RUN/scratch/hold-plan.json"`. Exit status `1`, stderr empty. stdout contains `Withheld` and `app/node_modules`, and it does not contain `Moved to trash: 1`. `app/node_modules` is still in place, including `precious.txt`, and its listing is unchanged. `fixture-changes.txt` is empty. Write `not_a_key = true` over the configuration file. Run `"$H" run "$RUN" clean-ignore/rejected -C "$RUN/scratch/hold" -- clean --plan "$RUN/scratch/hold-plan.json"`. Exit status `2`, stdout empty. stderr names the configuration file and `not_a_key`. `app/node_modules` is still in place.
 
 ## Gotchas
 

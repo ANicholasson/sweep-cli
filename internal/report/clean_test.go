@@ -39,6 +39,8 @@ func TestCleanReportsMovedSkippedAndFailed(t *testing.T) {
 		"the trash refused it",
 		"Moved to trash: 1 Candidate, 2.0 KiB\n",
 		"Skipped 1 Candidate, 512 B\n",
+		"Withheld\nNothing.\n",
+		"Withheld nothing\n",
 		"Failed 1 Candidate, 1.0 KiB\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -78,6 +80,7 @@ func TestCleanReportsWhatWasDeletedAndReclaimed(t *testing.T) {
 		"/work/stuck",
 		"Reclaimed: 1 Candidate, 2.0 KiB\n",
 		"Skipped 1 Candidate, 512 B\n",
+		"Withheld nothing\n",
 		"Failed 1 Candidate, 1.0 KiB\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -106,5 +109,30 @@ func TestCleanSaysWhenNothingMoved(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(got), "reclaimed") {
 		t.Errorf("trashed space is called reclaimed:\n%s", got)
+	}
+}
+
+func TestCleanReportsAWithheldCandidateWithItsIgnorePath(t *testing.T) {
+	var out bytes.Buffer
+	err := report.Clean(&out, clean.Result{
+		Withheld: []clean.Withheld{{
+			Item:   clean.Item{Path: "/work/app/node_modules", Size: 2048},
+			Ignore: "/work/app/node_modules/keep",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"Withheld\n",
+		"/work/app/node_modules",
+		"/work/app/node_modules/keep",
+		"Moved to trash: nothing\n",
+		"Withheld 1 Candidate, 2.0 KiB\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report is\n%s\nwant it to contain %q", got, want)
+		}
 	}
 }

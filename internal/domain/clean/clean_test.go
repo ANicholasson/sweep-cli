@@ -30,7 +30,7 @@ func TestAChangeToTheMovedTreeIsMovedBack(t *testing.T) {
 				saw = true
 			}}
 
-			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how)
+			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how, nil)
 
 			if !saw {
 				t.Fatal("the change never landed")
@@ -70,7 +70,7 @@ func TestAChangeToTheOriginalPathIsNotTheMovedTree(t *testing.T) {
 				files.PlantFile(path)
 			}}
 
-			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how)
+			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how, nil)
 
 			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
 				t.Fatalf("failed %+v skipped %+v", got.Failed, got.Skipped)
@@ -111,7 +111,7 @@ func TestMoveBackDoesNotReplaceAPathTakenAfterTheRename(t *testing.T) {
 		files.PlantFile(path)
 	}}
 
-	got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), clean.ToDelete)
+	got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), clean.ToDelete, nil)
 
 	if len(got.Deleted) != 0 || len(got.Skipped) != 0 || len(got.Failed) != 1 {
 		t.Fatalf("deleted %+v skipped %+v failed %+v", got.Deleted, got.Skipped, got.Failed)
@@ -143,6 +143,58 @@ func (a afterAside) RenameAside(root, path string) (string, error) {
 		a.run(held, path)
 	}
 	return held, nil
+}
+
+func TestAnIgnorePathIsLeftInPlaceAndNotRenamed(t *testing.T) {
+	// The binary's listing cannot show that the trash was never asked to
+	// rename the Candidate. A rename that was moved back would leave the
+	// same names.
+	for _, tc := range []struct {
+		name   string
+		ignore func(plan.Picked) string
+	}{
+		{name: "is", ignore: func(app plan.Picked) string { return app.Path }},
+		{name: "beneath", ignore: func(app plan.Picked) string { return app.Path[:strings.LastIndex(app.Path, "/")] }},
+		{name: "holds", ignore: func(app plan.Picked) string { return app.Path + "/keep.txt" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files, built := planned(t)
+			app := pick(t, built, "/app/node_modules")
+			other := pick(t, built, "/other/node_modules")
+			bin := sweeptest.NewTrash(files)
+			asked := &renameCount{Trash: bin}
+			kept := tc.ignore(app)
+			got := clean.Run(files, sweeptest.Git{}, asked, built, clean.ToTrash, []string{kept})
+			if asked.paths[app.Path] != 0 {
+				t.Fatalf("renamed the withheld Candidate %d times", asked.paths[app.Path])
+			}
+			if len(got.Withheld) != 1 || got.Withheld[0].Path != app.Path || got.Withheld[0].Ignore != kept {
+				t.Fatalf("withheld %+v, want %s kept by %s", got.Withheld, app.Path, kept)
+			}
+			if len(got.Trashed) != 1 || got.Trashed[0].Path != other.Path {
+				t.Fatalf("trashed %+v, want %s", got.Trashed, other.Path)
+			}
+			if len(got.Skipped) != 0 || len(got.Failed) != 0 || moved(bin, app.Path) {
+				t.Fatalf("skipped %+v failed %+v moved %v", got.Skipped, got.Failed, bin.Moved)
+			}
+			if !containsName(namesIn(t, files, app.Path), "keep.txt") {
+				t.Fatal("the file inside the Candidate is gone")
+			}
+		})
+	}
+}
+
+type renameCount struct {
+	*sweeptest.Trash
+	paths map[string]int
+}
+
+func (r *renameCount) RenameAside(root, p string) (string, error) {
+	if r.paths == nil {
+		r.paths = map[string]int{}
+	}
+	r.paths[p]++
+	return r.Trash.RenameAside(root, p)
 }
 
 func howName(how clean.Removal) string {
@@ -185,7 +237,7 @@ func TestACandidateThatIsItsRootStaysInside(t *testing.T) {
 			files, root, built := rootCandidate(t)
 			bin := sweeptest.NewTrash(files)
 
-			got := clean.Run(files, sweeptest.Git{}, bin, built, how)
+			got := clean.Run(files, sweeptest.Git{}, bin, built, how, nil)
 
 			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
 				t.Fatalf("failed %+v skipped %+v", got.Failed, got.Skipped)
@@ -221,7 +273,7 @@ func TestACandidateThatIsItsRootStaysInside(t *testing.T) {
 func TestARootCandidateStaysInsideWhenTheRemovalFails(t *testing.T) {
 	files, root, built := rootCandidate(t)
 	bin := sweeptest.NewTrash(files)
-	got := clean.Run(files, sweeptest.Git{}, failRemoval{Trash: bin}, built, clean.ToTrash)
+	got := clean.Run(files, sweeptest.Git{}, failRemoval{Trash: bin}, built, clean.ToTrash, nil)
 	if len(got.Failed) != 1 || len(got.Trashed) != 0 {
 		t.Fatalf("failed %+v trashed %+v", got.Failed, got.Trashed)
 	}

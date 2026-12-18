@@ -89,6 +89,14 @@ type Skip struct {
 	Rule Rule
 }
 
+// Withheld is a Candidate left in place because an Ignore path keeps it.
+// Nothing inside it was touched and it was not renamed aside. Ignore is
+// that path, spelled as the Configuration wrote it.
+type Withheld struct {
+	Item
+	Ignore string
+}
+
 // Failure is a Candidate that could not be trashed or deleted. A failed
 // Trash is still at its path. A failed Delete may be partly gone. A failed
 // move back leaves the tree at the name it was renamed to.
@@ -100,11 +108,12 @@ type Failure struct {
 // Result is what a Clean did. Trashed space was moved to the trash and is
 // not reclaimed. Deleted space is reclaimed.
 type Result struct {
-	How     Removal
-	Trashed []Item
-	Deleted []Item
-	Skipped []Skip
-	Failed  []Failure
+	How      Removal
+	Trashed  []Item
+	Deleted  []Item
+	Skipped  []Skip
+	Withheld []Withheld
+	Failed   []Failure
 }
 
 type reached int
@@ -120,7 +129,11 @@ const (
 // Run carries out p. Each Candidate is judged on its own, immediately
 // before it is trashed or deleted, and one Candidate does not stop the rest.
 //
-// The Root rule comes first. The Candidate is reached from a Root one
+// An Ignore path in force when the Clean runs is applied first. A Candidate
+// that is an Ignore path, is beneath one, or holds one is Withheld. Nothing
+// inside it is touched and it is not renamed aside.
+//
+// The Root rule comes next. The Candidate is reached from a Root one
 // component at a time, and a Link on that walk is a Skip. Nothing under
 // the Link is listed, so a directory above the Candidate that was swapped
 // for a Link is not followed.
@@ -138,10 +151,14 @@ const (
 // read, moves the Candidate back and is a Skip. A change to the original
 // path after the rename is not a change to the moved tree. A Candidate
 // that is its own Root is renamed to a name inside that Root.
-func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Removal) Result {
+func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Removal, ignore []string) Result {
 	out := Result{How: removal}
 	for _, c := range p.Picked {
 		item := Item{Path: c.Path, Size: c.Fingerprint.Size}
+		if by, ok := scan.WithheldBy(files, c.Path, ignore); ok {
+			out.Withheld = append(out.Withheld, Withheld{Item: item, Ignore: by})
+			continue
+		}
 		root, how := reach(files, p.Roots, c.Path)
 		switch how {
 		case reachOutside, reachLink, reachBlocked:

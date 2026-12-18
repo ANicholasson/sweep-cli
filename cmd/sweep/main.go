@@ -18,7 +18,6 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/ecosystems"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
-	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 	"github.com/ANicholasson/sweep-cli/internal/report"
 	"github.com/ANicholasson/sweep-cli/internal/system/config"
@@ -171,7 +170,7 @@ func cleanCommand(args []string, stdout, stderr io.Writer) int {
 	// still uses the Candidates the Scan found, so a Plan inside that
 	// Candidate or its Project is refused.
 	found := result.Candidates
-	result.Candidates = withoutHeldIgnore(result.Candidates, ignore)
+	result.Candidates = scan.DropWithheld(files.Disk{}, result.Candidates, ignore)
 	var named []string
 	for _, p := range pick {
 		resolved, err := files.Resolve(p)
@@ -260,6 +259,16 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 		say(stderr, err)
 		return misused
 	}
+	cfg, err := configuration()
+	if err != nil {
+		say(stderr, err)
+		return misused
+	}
+	ignore, err := resolveIgnore(cfg.Ignore)
+	if err != nil {
+		say(stderr, err)
+		return misused
+	}
 	var bin clean.Trash
 	if how == clean.ToDelete {
 		if _, err := fmt.Fprintln(stdout, "The removal is permanent."); err != nil {
@@ -278,12 +287,12 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 		}
 		bin = mover
 	}
-	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how)
+	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how, ignore)
 	if err := report.Clean(stdout, result); err != nil {
 		say(stderr, err)
 		return incomplete
 	}
-	if len(result.Skipped) > 0 || len(result.Failed) > 0 {
+	if len(result.Skipped) > 0 || len(result.Withheld) > 0 || len(result.Failed) > 0 {
 		return incomplete
 	}
 	return done
@@ -337,9 +346,13 @@ func defaultPlanPath() (string, error) {
 // judge, after a Link on the way has been followed when it can be.
 // planPath is the path named in the message.
 func refusePlan(stderr io.Writer, planPath, where string, candidates []domain.Candidate, ignore []string) bool {
-	if p, ok := insideIgnore(where, ignore); ok {
-		say(stderr, fmt.Errorf("the Plan %s would be written inside the Ignore path %s", planPath, p))
-		return true
+	if len(ignore) > 0 {
+		if landedWhere, err := landed(where); err == nil {
+			if p, ok := scan.InsideIgnore(files.Disk{}, landedWhere, ignore); ok {
+				say(stderr, fmt.Errorf("the Plan %s would be written inside the Ignore path %s", planPath, p))
+				return true
+			}
+		}
 	}
 	if c, ok := insideCandidate(where, candidates); ok {
 		say(stderr, fmt.Errorf("the Plan would be written inside the Candidate %s", c))
@@ -350,70 +363,6 @@ func refusePlan(stderr io.Writer, planPath, where string, candidates []domain.Ca
 		return true
 	}
 	return false
-}
-
-// insideIgnore reports the Ignore path that contains where. where may be
-// the Ignore path itself. The spelling from the Configuration is what the
-// message names.
-//
-// withoutHeldIgnore drops a Candidate that holds an Ignore path. The
-// Candidate itself being the Ignore path is already absent from the Scan.
-func withoutHeldIgnore(candidates []domain.Candidate, ignore []string) []domain.Candidate {
-	if len(ignore) == 0 {
-		return candidates
-	}
-	kept := make([]domain.Candidate, 0, len(candidates))
-	for _, c := range candidates {
-		if !holdsIgnore(c.Path, ignore) {
-			kept = append(kept, c)
-		}
-	}
-	return kept
-}
-
-func holdsIgnore(path string, ignore []string) bool {
-	for _, p := range ignore {
-		if p != path && ignoreCovers(path, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func insideIgnore(where string, ignore []string) (string, bool) {
-	if len(ignore) == 0 {
-		return "", false
-	}
-	landedWhere, err := landed(where)
-	if err != nil {
-		return "", false
-	}
-	for _, p := range ignore {
-		if ignoreCovers(p, landedWhere) {
-			return p, true
-		}
-	}
-	return "", false
-}
-
-func ignoreCovers(root, path string) bool {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return false
-	}
-	abs = filepath.Clean(abs)
-	if safety.Beneath(abs, path, false) {
-		return true
-	}
-	formed, err := (files.Disk{}).EachLink(abs)
-	if err != nil {
-		return false
-	}
-	target := path
-	if full, err := (files.Disk{}).EachLink(path); err == nil {
-		target = full
-	}
-	return safety.Beneath(formed, target, false)
 }
 
 func insideCandidate(dest string, candidates []domain.Candidate) (string, bool) {
