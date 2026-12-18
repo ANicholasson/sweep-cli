@@ -442,6 +442,70 @@ func decodeRecycleRecord(t *testing.T, data []byte, abs string) (string, uint64)
 	return string(utf16.Decode(chars[:len(chars)-1])), binary.LittleEndian.Uint64(data[8:16])
 }
 
+func TestAMoveIntoTheRecycleBinRestoresTheSameFile(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	root := ownVolume(t)
+	src := filepath.Join(root, "keep.txt")
+	body := []byte("keep\n")
+	if err := os.WriteFile(src, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := mustID(t, src)
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, root, src)
+	mover := bin(t)
+	if err := mover.Move(root, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Fatalf("the file is still in place: %v", err)
+	}
+	gotPath, gotSize := decodeRecycleRecord(t, recycleInfo(t, root), abs)
+	if gotPath != abs {
+		t.Fatalf("record path = %q, want %s", gotPath, abs)
+	}
+	if gotSize != uint64(len(body)) {
+		t.Fatalf("record size = %d, want %d", gotSize, len(body))
+	}
+	if err := mover.Restore(root, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != string(body) || mustID(t, src) != before {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
+// recycleInfo is the one $I record under the test's Recycle Bin. The bytes
+// are decoded by the test, not by the production parser.
+func recycleInfo(t *testing.T, root string) []byte {
+	t.Helper()
+	var found []string
+	err := filepath.WalkDir(filepath.Join(root, "$Recycle.Bin"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasPrefix(d.Name(), "$I") {
+			found = append(found, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d $I records, want one", len(found))
+	}
+	data, err := os.ReadFile(found[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	dir := ownVolume(t)
@@ -590,7 +654,17 @@ func ownVolume(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	letter := substTemp(t, dir)
-	if err := os.MkdirAll(filepath.Join(letter+`:\`, "$Recycle.Bin"), 0o700); err != nil {
+	binRoot := filepath.Join(letter+`:\`, "$Recycle.Bin")
+	if err := os.MkdirAll(binRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A real Recycle Bin is hidden and a system directory. The open of the
+	// per-user folder follows that shape.
+	p, err := syscall.UTF16PtrFromString(binRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.SetFileAttributes(p, syscall.FILE_ATTRIBUTE_HIDDEN|syscall.FILE_ATTRIBUTE_SYSTEM); err != nil {
 		t.Fatal(err)
 	}
 	return letter + `:\`
