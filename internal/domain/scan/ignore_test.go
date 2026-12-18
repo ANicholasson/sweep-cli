@@ -2,7 +2,6 @@ package scan_test
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 )
 
 func TestWithheldByNamesTheIgnorePath(t *testing.T) {
-	keepSpelling(t, sweeptest.Top)
 	files := sweeptest.NewFiles(nil)
 	top := sweeptest.Top
 	candidate := top + "/app/node_modules"
@@ -41,7 +39,6 @@ func TestWithheldByNamesTheIgnorePath(t *testing.T) {
 func TestWithheldByFollowsALinkWhenTheSpellingMisses(t *testing.T) {
 	// The spelling does not match. The check follows the Link and still
 	// reports the Ignore path as the Configuration wrote it.
-	keepSpelling(t, sweeptest.Top)
 	real := sweeptest.Top + "/real/node_modules"
 	linked := sweeptest.Top + "/link/node_modules"
 	files := linkForm{form: map[string]string{real: real, linked: real}}
@@ -52,7 +49,6 @@ func TestWithheldByFollowsALinkWhenTheSpellingMisses(t *testing.T) {
 }
 
 func TestInsideIgnoreDoesNotMatchAPathThatOnlyHoldsOne(t *testing.T) {
-	keepSpelling(t, sweeptest.Top)
 	files := sweeptest.NewFiles(nil)
 	where := sweeptest.Top + "/app/plan.json"
 	ignore := sweeptest.Top + "/app/node_modules"
@@ -73,16 +69,6 @@ func (linkForm) List(string) ([]scan.Entry, error) { return nil, errors.New("unu
 func (linkForm) Space(string) (scan.Space, error)  { return scan.Space{}, errors.New("unused") }
 func (linkForm) Modified(string) (time.Time, error) {
 	return time.Time{}, errors.New("unused")
-}
-
-// keepSpelling skips when Abs would rewrite the fake's POSIX paths. The
-// built binary covers those paths with the operating system's own spelling.
-func keepSpelling(t *testing.T, path string) {
-	t.Helper()
-	abs, err := filepath.Abs(path)
-	if err != nil || abs != path {
-		t.Skip("Abs rewrites this spelling, and the binary test covers it")
-	}
 }
 
 func (l linkForm) EachLink(p string) (string, error) {

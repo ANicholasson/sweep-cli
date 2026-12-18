@@ -52,15 +52,22 @@ func InsideIgnore(files Files, where string, ignore []string) (string, bool) {
 	return "", false
 }
 
-// covers reports whether root is path or path is beneath root. The spelling
-// is tried first. When that misses, every Link in both is followed, when
-// the files port can follow them, and the two are compared in that form.
+// covers reports whether root is path or path is beneath root. A path
+// safety can already judge is compared as written. Joining it to the
+// current directory would miss that spelling. A relative path is made
+// absolute first. When the spelling misses, every Link in both is
+// followed, when the files port can follow them, and the two are compared
+// in that form.
 func covers(files Files, root, path string) bool {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return false
+	abs := root
+	if _, _, ok := safety.Split(root); !ok {
+		var err error
+		abs, err = filepath.Abs(root)
+		if err != nil {
+			return false
+		}
+		abs = filepath.Clean(abs)
 	}
-	abs = filepath.Clean(abs)
 	if safety.Beneath(abs, path, false) {
 		return true
 	}
