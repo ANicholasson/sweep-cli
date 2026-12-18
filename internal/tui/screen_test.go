@@ -693,6 +693,31 @@ func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
 	}
 }
 
+func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
+	const width = 80
+	stem := strings.Repeat("nested/", 12)
+	skipPath := "/work/" + stem + "kept"
+	failPath := "/work/" + stem + "stuck"
+	report := "" +
+		"Moved to trash\nNothing.\n\n" +
+		"Skipped\nRULE  SIZE  PATH\n" +
+		"Fingerprint rule  1.0 KiB  " + skipPath + "\n\n" +
+		"Failed\nSIZE  PATH  ERROR\n" +
+		"2.0 KiB  " + failPath + "  the trash refused it because the name was far too long to fit\n"
+	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
+	screen.ShowOutcome(report)
+	page := screen.Page(width, 24)
+	assertColumns(t, page, width)
+	skip := lineContaining(t, page, "kept")
+	if !strings.Contains(skip, "Fingerprint rule") || !strings.Contains(skip, "1.0 KiB") || strings.Contains(skip, stem) {
+		t.Fatalf("the Skip lost its rule, its Size, or its path end:\n%s", skip)
+	}
+	failed := lineContaining(t, page, "stuck")
+	if !strings.Contains(failed, "2.0 KiB") || strings.Contains(failed, stem) {
+		t.Fatalf("the failure lost its Size or its path end:\n%s", failed)
+	}
+}
+
 func TestATightPathKeepsItsEnd(t *testing.T) {
 	const width = 54
 	stem := strings.Repeat("n", 40)

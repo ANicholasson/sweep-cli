@@ -438,10 +438,85 @@ func (s Screen) outcomeBody() []drawn {
 		return []drawn{{text: "Nothing."}}
 	}
 	var lines []drawn
+	section := ""
 	for _, line := range strings.Split(text, "\n") {
+		switch line {
+		case "Moved to trash", "Deleted":
+			section = "items"
+			lines = append(lines, drawn{text: line})
+			continue
+		case "Skipped":
+			section = "skipped"
+			lines = append(lines, drawn{text: line})
+			continue
+		case "Failed":
+			section = "failed"
+			lines = append(lines, drawn{text: line})
+			continue
+		}
+		if kind := outcomeHeader(line); kind != "" {
+			section = kind
+			lines = append(lines, drawn{text: line})
+			continue
+		}
+		if path, ok := outcomePath(section, line); ok {
+			lines = append(lines, drawn{text: line, tail: path})
+			continue
+		}
 		lines = append(lines, drawn{text: line})
 	}
 	return lines
+}
+
+// outcomeHeader reports which table a header line opens. The Clean report
+// pads columns with spaces, so the words are enough.
+func outcomeHeader(line string) string {
+	switch strings.Join(strings.Fields(line), " ") {
+	case "SIZE PATH":
+		return "items"
+	case "RULE SIZE PATH":
+		return "skipped"
+	case "SIZE PATH ERROR":
+		return "failed"
+	default:
+		return ""
+	}
+}
+
+// outcomePath is the path cell of one Clean report row. A Failed row has
+// the error after the path. The other rows end with the path.
+func outcomePath(section, line string) (string, bool) {
+	if line == "" || line == "Nothing." || strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
+		return "", false
+	}
+	switch section {
+	case "items":
+		_, path := splitColumns(line)
+		return path, path != ""
+	case "skipped":
+		_, rest := splitColumns(line)
+		_, path := splitColumns(rest)
+		return path, path != ""
+	case "failed":
+		_, rest := splitColumns(line)
+		path, _ := splitColumns(rest)
+		return path, path != ""
+	default:
+		return "", false
+	}
+}
+
+// splitColumns splits a report row at the first run of padding spaces.
+func splitColumns(s string) (left, right string) {
+	i := strings.Index(s, "  ")
+	if i < 0 {
+		return s, ""
+	}
+	j := i
+	for j < len(s) && s[j] == ' ' {
+		j++
+	}
+	return s[:i], s[j:]
 }
 
 func (s Screen) outcomeFoot() []drawn {
@@ -634,23 +709,25 @@ func clipLines(lines []drawn, width int) []string {
 func clipOne(line drawn, cols int) string {
 	s := visible.Text(line.text)
 	tail := visible.Text(line.tail)
-	if tail != "" && strings.HasSuffix(s, tail) {
-		return clipPath(s[:len(s)-len(tail)], tail, cols)
+	if tail != "" {
+		if i := strings.Index(s, tail); i >= 0 {
+			return clipRow(s[:i], tail, s[i+len(tail):], cols)
+		}
 	}
 	return clip(s, cols)
 }
 
-// clipPath keeps the columns before the path. The path is cut to the room
-// that is left, and it keeps its end.
-func clipPath(prefix, path string, cols int) string {
+// clipRow keeps the columns before the path. The path is cut to the room
+// that is left, and it keeps its end. Text after the path, such as a
+// failure's error, uses only the columns that remain.
+func clipRow(prefix, path, after string, cols int) string {
 	if cols <= 0 {
 		return ""
 	}
-	if columns(prefix)+columns(path) <= cols {
-		return prefix + path
+	if columns(prefix)+columns(path)+columns(after) <= cols {
+		return prefix + path + after
 	}
-	room := cols - columns(prefix)
-	if room <= 0 {
+	if columns(prefix) >= cols {
 		// The columns before the path already fill the screen. Keep their
 		// start, which is the tick, the Size and the Kind.
 		if cols <= 3 {
@@ -658,15 +735,32 @@ func clipPath(prefix, path string, cols int) string {
 		}
 		return prefixColumns(prefix, cols-3) + "..."
 	}
+	room := cols - columns(prefix)
+	shown := fitEnd(path, room)
+	rest := room - columns(shown)
+	if rest <= 0 || after == "" {
+		return prefix + shown
+	}
+	if columns(after) <= rest {
+		return prefix + shown + after
+	}
+	if rest <= 3 {
+		return prefix + shown + prefixColumns(after, rest)
+	}
+	return prefix + shown + prefixColumns(after, rest-3) + "..."
+}
+
+// fitEnd shortens path to room columns and keeps its end.
+func fitEnd(path string, room int) string {
 	if columns(path) <= room {
-		return prefix + path
+		return path
 	}
 	// One to three columns cannot hold "..." and any of the path. The end
 	// is what tells two paths apart, so those columns show the end.
 	if room <= 3 {
-		return prefix + suffixColumns(path, room)
+		return suffixColumns(path, room)
 	}
-	return prefix + "..." + suffixColumns(path, room-3)
+	return "..." + suffixColumns(path, room-3)
 }
 
 // clip shortens s to cols columns on a terminal. A path that is the whole
