@@ -15,6 +15,7 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/system/files"
+	"github.com/ANicholasson/sweep-cli/internal/system/trash"
 	"github.com/ANicholasson/sweep-cli/internal/tui"
 )
 
@@ -30,6 +31,7 @@ func screenCommand(stdin io.Reader, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return misused
 	}
+	result = withLeftovers(result)
 	shown := result
 	shown.Candidates = withoutHeldIgnore(result.Candidates, ignore)
 	code, err := show(in, out, tui.New(shown), func(picked []domain.Candidate) (plan.Plan, error) {
@@ -41,7 +43,21 @@ func screenCommand(stdin io.Reader, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return incomplete
 	}
+	if code == done && leftoversRemain(result.Roots) {
+		return incomplete
+	}
 	return code
+}
+
+// leftoversRemain reports whether a record is still under roots. A missing
+// Root holds none: the tree is gone.
+func leftoversRemain(roots []domain.Root) bool {
+	paths := make([]string, len(roots))
+	for i, root := range roots {
+		paths[i] = string(root)
+	}
+	left, err := trash.Read(paths)
+	return err != nil || len(left) > 0
 }
 
 func terminalFiles(stdin io.Reader, stdout io.Writer) (*os.File, *os.File, bool) {

@@ -44,6 +44,7 @@ A Candidate that changed since the Plan is never removed.
 Rename the Candidate aside inside its Root, re-check that moved tree, then remove it or move it back.
 Trash and Delete can each take a moved tree that still matches the Plan.
 A changed Candidate is moved back.
+A stop after any step leaves the Candidate at its path, in the trash, deleted on request, or recorded as a leftover.
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 `
 
@@ -77,7 +78,7 @@ func TestARecheckThatPassesAChangedTreeFails(t *testing.T) {
 	movedTreeRecheck = func(from candidate) []step {
 		out := recheckTheMovedTree(from)
 		if from.unmatched {
-			out = append(out, step{actRecheckMoved, candidate{phase: rechecked, unmatched: true}})
+			out = append(out, step{actRecheckMoved, candidate{phase: rechecked, unmatched: true, recorded: from.recorded}})
 		}
 		return out
 	}
@@ -90,6 +91,7 @@ A Candidate that changed since the Plan was removed.
 Trash
 write the Plan
 the other actor changes the Candidate
+record where the Candidate was and where it is going
 rename the Candidate aside inside its Root
 re-check the moved tree
 Trash
@@ -97,12 +99,34 @@ Trash
 Delete
 write the Plan
 the other actor changes the Candidate
+record where the Candidate was and where it is going
 rename the Candidate aside inside its Root
 re-check the moved tree
 Delete
 `
 	if code != 1 || text != want {
 		t.Fatalf("exit %d\n%s", code, text)
+	}
+}
+
+func TestARenameWithoutARecordIsNotASafeStop(t *testing.T) {
+	saved := planAside
+	t.Cleanup(func() { planAside = saved })
+	planAside = func(from candidate) []step {
+		return []step{{actRename, candidate{phase: aside, unmatched: from.unmatched}}}
+	}
+
+	code, text := run(nil)
+	if code != 1 {
+		t.Fatalf("exit %d\n%s", code, text)
+	}
+	for _, want := range []string{
+		"A stop left the Candidate neither at its path, nor in the trash, nor deleted on request, nor recorded as a leftover.",
+		"rename the Candidate aside inside its Root\nstop\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("exit %d\n%s\nwant %q", code, text, want)
+		}
 	}
 }
 

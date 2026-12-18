@@ -70,6 +70,7 @@ func DryRun(w io.Writer, result scan.Result, choices []plan.Choice, dest string)
 	out.WriteString("\n")
 	writeSummary(&out, choices, dest)
 	writeUnreadable(&out, result.Unreadable)
+	writeLeftovers(&out, result.Leftovers)
 	_, err := w.Write(out.Bytes())
 	return err
 }

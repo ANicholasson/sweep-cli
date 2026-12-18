@@ -45,6 +45,9 @@ type Result struct {
 	Configuration string
 	// StaleAfter is the threshold this Scan used.
 	StaleAfter time.Duration
+	// Leftovers are records a Clean left under the Roots. A Scan leaves
+	// this empty. The command fills it. A Scan still changes nothing.
+	Leftovers []domain.Leftover
 }
 
 // Unreadable is a path the Scan could not read, and why.

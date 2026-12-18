@@ -63,6 +63,35 @@ func TestBothFormatsNameWhatWasNotRead(t *testing.T) {
 	}
 }
 
+func TestBothFormatsNameALeftover(t *testing.T) {
+	result := scan.Result{
+		Roots:     []domain.Root{"/p"},
+		Leftovers: []domain.Leftover{{Path: "/p/app/node_modules", Aside: "/p/app/.node_modules.aside.1"}},
+	}
+	var table strings.Builder
+	if err := report.Scan(&table, result, report.Table); err != nil {
+		t.Fatal(err)
+	}
+	text := table.String()
+	if !strings.Contains(text, "Leftover, from a Clean that did not finish\n  /p/app/node_modules\n  aside /p/app/.node_modules.aside.1\n") {
+		t.Errorf("the table is\n%s", text)
+	}
+
+	var out strings.Builder
+	if err := report.Scan(&out, result, report.JSON); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Leftovers []struct{ Path, Aside string }
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Leftovers) != 1 || got.Leftovers[0].Path != "/p/app/node_modules" || got.Leftovers[0].Aside != "/p/app/.node_modules.aside.1" {
+		t.Errorf("leftovers = %+v", got.Leftovers)
+	}
+}
+
 func TestBothFormatsNamePathsGitCouldNotAnswer(t *testing.T) {
 	result := scan.Result{Roots: []domain.Root{"/p"}, Unanswered: []string{"/p/app/node_modules"}}
 

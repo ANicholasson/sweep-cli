@@ -1,9 +1,11 @@
 // Command fingerprint checks the Fingerprint rule.
 //
-// A Clean renames the Candidate aside inside its Root, re-checks that
-// moved tree, and then trashes, deletes, or moves it back. Another actor
-// can change the Candidate between those steps. The property is that a
-// Candidate that changed since the Plan is never removed.
+// A Clean records where a Candidate is going, renames it aside inside its
+// Root, re-checks that moved tree, and then trashes, deletes, or moves it
+// back. Another actor can change the Candidate between those steps. The
+// property is that a Candidate that changed since the Plan is never
+// removed, and that a stop after any step leaves it at its path, in the
+// trash, deleted on request, or recorded as a leftover.
 //
 //	go run ./tools/fingerprint
 //	go run ./tools/fingerprint -twostep

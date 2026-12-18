@@ -24,7 +24,11 @@ func (Mover) Delete(root, path string) error {
 		return err
 	}
 	defer func() { _ = syscall.Close(parent) }()
-	return removeName(parent, filepath.Base(abs))
+	if err := removeName(parent, filepath.Base(abs)); err != nil {
+		return err
+	}
+	forgetEither(root, path)
+	return nil
 }
 
 func removeName(dirfd int, name string) error {

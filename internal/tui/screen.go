@@ -49,6 +49,7 @@ type Screen struct {
 	at      int
 	docker  domain.DockerData
 	unread  []scan.Unreadable
+	left    []domain.Leftover
 	order   []domain.Candidate
 	picked  map[string]bool
 	mode    mode
@@ -98,6 +99,7 @@ func New(result scan.Result) Screen {
 		choose: choose,
 		docker: result.DockerData,
 		unread: result.Unreadable,
+		left:   append([]domain.Leftover(nil), result.Leftovers...),
 		order:  append([]domain.Candidate(nil), result.Candidates...),
 		picked: picked,
 	}
@@ -281,7 +283,7 @@ func (s Screen) view() []drawn {
 	case modeOutcome:
 		return s.outcomeLines()
 	default:
-		return append(append(s.bodyLines(), s.chromeLines()...), s.diagLines()...)
+		return append(append(append(s.bodyLines(), s.chromeLines()...), s.leftoverLines()...), s.diagLines()...)
 	}
 }
 
@@ -296,7 +298,7 @@ func (s Screen) Page(width, height int) string {
 		return s.Text()
 	}
 	body := s.bodyLines()
-	footer := s.chromeLines()
+	footer := append(s.chromeLines(), s.leftoverLines()...)
 	diag := s.diagLines()
 	hi := -1
 	for i, line := range body {
@@ -605,6 +607,20 @@ func windowFrom(lines []drawn, focus, budget int) []drawn {
 		focus = len(lines) - budget
 	}
 	return lines[focus : focus+budget]
+}
+
+func (s Screen) leftoverLines() []drawn {
+	if len(s.left) == 0 {
+		return nil
+	}
+	lines := []drawn{{kind: gap, keep: true}, {text: "Leftover, from a Clean that did not finish", keep: true}}
+	for _, item := range s.left {
+		lines = append(lines,
+			drawn{text: "  " + item.Path, keep: true},
+			drawn{text: "  aside " + item.Aside, keep: true},
+		)
+	}
+	return lines
 }
 
 func (s Screen) diagLines() []drawn {

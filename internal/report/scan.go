@@ -58,8 +58,10 @@ var (
 // escape, so it cannot change the terminal. The JSON keeps the real
 // path, escaped only as JSON requires.
 //
-// With no Candidate the table is the line "No Candidates." A Candidate with
-// no Project is grouped under "(no Project)". A Shared cache is grouped
+// With no Candidate the table is the line "No Candidates." A Leftover record
+// is listed with its original path and its aside path. The JSON lists those
+// in leftovers. A Candidate with no Project is grouped under "(no Project)".
+// A Shared cache is grouped
 // under "Shared caches", apart from the Candidates beneath the Roots the
 // user gave. A Root sweep added is marked "added by sweep". When a file
 // inside a Candidate has a hard link outside it, the table names that
@@ -124,6 +126,7 @@ func table(out *bytes.Buffer, result scan.Result) {
 	writeDocker(out, result.DockerData)
 	writeUnreadable(out, result.Unreadable)
 	writeUnanswered(out, result.Unanswered)
+	writeLeftovers(out, result.Leftovers)
 }
 
 func writeRoots(out *bytes.Buffer, roots, added []domain.Root) {
@@ -168,6 +171,16 @@ func writeUnreadable(out *bytes.Buffer, unread []scan.Unreadable) {
 	}
 }
 
+func writeLeftovers(out *bytes.Buffer, leftovers []domain.Leftover) {
+	if len(leftovers) == 0 {
+		return
+	}
+	out.WriteString("\nLeftover, from a Clean that did not finish\n")
+	for _, item := range leftovers {
+		fmt.Fprintf(out, "  %s\n  aside %s\n", item.Path, item.Aside)
+	}
+}
+
 func writeUnanswered(out *bytes.Buffer, paths []string) {
 	if len(paths) == 0 {
 		return
@@ -201,7 +214,9 @@ func writeDocker(out *bytes.Buffer, data domain.DockerData) {
 // is true when a file inside the Candidate has a hard link outside it.
 // added lists the Roots sweep added, and those paths are also in roots.
 // unanswered lists every path kept because git is missing or could not
-// answer. dockerData is Docker data, never an entry of candidates.
+// answer. leftovers lists every record a Clean left, each with its original
+// path and its aside path, and is empty when none is left. dockerData is
+// Docker data, never an entry of candidates.
 type scanV1 struct {
 	Version       int            `json:"version"`
 	Configuration string         `json:"configuration"`
@@ -210,7 +225,14 @@ type scanV1 struct {
 	Candidates    []candidateV1  `json:"candidates"`
 	Unreadable    []unreadableV1 `json:"unreadable"`
 	Unanswered    []unansweredV1 `json:"unanswered"`
+	Leftovers     []leftoverV1   `json:"leftovers"`
 	DockerData    dockerV1       `json:"dockerData"`
+}
+
+// leftoverV1 is one record a Clean left: the original path and the aside path.
+type leftoverV1 struct {
+	Path  string `json:"path"`
+	Aside string `json:"aside"`
 }
 
 // dockerV1 is Docker data. size is set only when it was read, in bytes,
@@ -243,7 +265,7 @@ type unansweredV1 struct {
 }
 
 func toV1(result scan.Result) scanV1 {
-	out := scanV1{Version: 1, Configuration: result.Configuration, Roots: []string{}, Added: []string{}, Candidates: []candidateV1{}, Unreadable: []unreadableV1{}, Unanswered: []unansweredV1{}}
+	out := scanV1{Version: 1, Configuration: result.Configuration, Roots: []string{}, Added: []string{}, Candidates: []candidateV1{}, Unreadable: []unreadableV1{}, Unanswered: []unansweredV1{}, Leftovers: []leftoverV1{}}
 	for _, root := range result.Roots {
 		out.Roots = append(out.Roots, string(root))
 	}
@@ -268,6 +290,9 @@ func toV1(result scan.Result) scanV1 {
 	}
 	for _, p := range result.Unanswered {
 		out.Unanswered = append(out.Unanswered, unansweredV1{Path: p, Error: "git could not answer"})
+	}
+	for _, item := range result.Leftovers {
+		out.Leftovers = append(out.Leftovers, leftoverV1{Path: item.Path, Aside: item.Aside})
 	}
 	out.DockerData.Mark = result.DockerData.Mark()
 	if size, ok := result.DockerData.Size(); ok {

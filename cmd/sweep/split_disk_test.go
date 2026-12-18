@@ -136,7 +136,7 @@ func TestASplitCacheOnDiskListsEachEntry(t *testing.T) {
 		t.Fatalf("ecosystem Plan holds %d, want the three entries", len(all.Picked))
 	}
 
-	deleted := clean.Run(disk, git.Local{}, trash.Mover{}, one, clean.ToDelete)
+	deleted := clean.Run(disk, git.Local{}, trash.Mover{}, one, clean.ToDelete, nil)
 	if len(deleted.Failed) != 0 || len(deleted.Skipped) != 0 || len(deleted.Deleted) != 1 {
 		t.Fatalf("clean = deleted %v, skipped %v, failed %v", deleted.Deleted, deleted.Skipped, deleted.Failed)
 	}
@@ -211,7 +211,7 @@ func TestAWorktreeGitFileInASplitCacheIsNotTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	forced := plan.Plan{Roots: got.Roots, Picked: []plan.Picked{{Path: gitFile, Fingerprint: measured}}}
-	out := clean.Run(files.Disk{}, git.Local{}, trash.Mover{}, forced, clean.ToDelete)
+	out := clean.Run(files.Disk{}, git.Local{}, trash.Mover{}, forced, clean.ToDelete, nil)
 	if len(out.Deleted) != 0 || len(out.Skipped) != 1 || out.Skipped[0].Rule.String() != "Git rule" {
 		t.Fatalf("clean of the gitfile = deleted %v, skipped %v", out.Deleted, out.Skipped)
 	}

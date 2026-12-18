@@ -25,7 +25,11 @@ func (Mover) Delete(root, path string) error {
 		return err
 	}
 	defer func() { _ = syscall.CloseHandle(parent) }()
-	return removeRelative(parent, filepath.Base(abs))
+	if err := removeRelative(parent, filepath.Base(abs)); err != nil {
+		return err
+	}
+	forgetEither(root, path)
+	return nil
 }
 
 func removeRelative(parent syscall.Handle, name string) error {

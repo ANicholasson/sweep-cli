@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 )
@@ -23,6 +24,7 @@ type Trash struct {
 	Before func(path string)
 	Moved  []string
 	held   map[string][]held
+	notes  []domain.Leftover
 }
 
 type held struct {
@@ -53,7 +55,11 @@ func (t *Trash) Move(_, p string) error {
 
 func (t *Trash) Delete(_, p string) error {
 	_, err := t.take("delete", p)
-	return err
+	if err != nil {
+		return err
+	}
+	t.forget(p)
+	return nil
 }
 
 func (t *Trash) RenameAside(root, p string) (string, error) {
@@ -68,6 +74,7 @@ func (t *Trash) RenameAside(root, p string) (string, error) {
 			if _, ok := t.Files.nodes[dest]; ok {
 				continue
 			}
+			t.remember(p, dest)
 			t.rekey(p, dest)
 			return dest, nil
 		}
@@ -94,6 +101,7 @@ func (t *Trash) renameInside(p string) (string, error) {
 	if dest == "" {
 		return "", errors.New("no free name")
 	}
+	t.remember(p, dest)
 	t.Files.nodes[dest] = &fakeNode{
 		is:       scan.Dir,
 		space:    scan.Space{Bytes: n.space.Bytes, File: scan.FileID{Volume: n.space.File.Volume, File: n.space.File.File + 100000}},
@@ -116,7 +124,11 @@ func (t *Trash) renameInside(p string) (string, error) {
 
 func (t *Trash) MoveBack(_, held, p string) error {
 	if strings.HasPrefix(held, p+"/") {
-		return t.restoreInside(held, p)
+		if err := t.restoreInside(held, p); err != nil {
+			return err
+		}
+		t.forget(p)
+		return nil
 	}
 	if _, ok := t.Files.nodes[p]; ok {
 		return &fs.PathError{Op: "move", Path: held, Err: fs.ErrExist}
@@ -125,6 +137,7 @@ func (t *Trash) MoveBack(_, held, p string) error {
 		return &fs.PathError{Op: "move", Path: held, Err: fs.ErrNotExist}
 	}
 	t.rekey(held, p)
+	t.forget(p)
 	return nil
 }
 
@@ -178,7 +191,103 @@ func (t *Trash) MoveAs(_, held, p string) error {
 	saved.name = path.Base(p)
 	t.held[p] = append(t.held[p], saved)
 	t.Moved = append(t.Moved, p)
+	t.forget(p)
+	t.forget(held)
 	return nil
+}
+
+func (t *Trash) Records(root string) ([]domain.Leftover, error) {
+	var out []domain.Leftover
+	for _, note := range t.notes {
+		if note.Path == root || strings.HasPrefix(note.Path, root+"/") || note.Aside == root || strings.HasPrefix(note.Aside, root+"/") {
+			out = append(out, note)
+		}
+	}
+	return out, nil
+}
+
+func (t *Trash) Clear(_, p string) error {
+	t.forget(p)
+	return nil
+}
+
+// Leave plants a leftover record, as a Clean would before it renamed.
+func (t *Trash) Leave(path, aside string) {
+	t.remember(path, aside)
+}
+
+func (t *Trash) PutBack(_ string, item domain.Leftover) (clean.PutResult, error) {
+	if gone(t.Files, item.Aside) {
+		t.forget(item.Path)
+		return clean.PutCleared, nil
+	}
+	if strings.HasPrefix(item.Aside, item.Path+"/") {
+		stayed, err := t.putChildren(item.Aside, item.Path)
+		if err != nil {
+			return 0, err
+		}
+		if stayed {
+			return clean.PutLeft, nil
+		}
+		t.forget(item.Path)
+		return clean.PutRestored, nil
+	}
+	if !gone(t.Files, item.Path) {
+		return clean.PutLeft, nil
+	}
+	if err := t.MoveBack("", item.Aside, item.Path); err != nil {
+		return 0, err
+	}
+	t.forget(item.Path)
+	return clean.PutRestored, nil
+}
+
+func gone(files *Files, p string) bool {
+	return files.nodes[p] == nil
+}
+
+func (t *Trash) putChildren(held, p string) (bool, error) {
+	n := t.Files.nodes[held]
+	if n == nil {
+		return false, &fs.PathError{Op: "move", Path: held, Err: fs.ErrNotExist}
+	}
+	stayed := false
+	children := append([]string{}, n.inside...)
+	for _, child := range children {
+		dest := p + "/" + child
+		if t.Files.nodes[dest] != nil {
+			stayed = true
+			continue
+		}
+		t.rekey(held+"/"+child, dest)
+	}
+	if stayed {
+		return true, nil
+	}
+	parent := t.Files.nodes[p]
+	name := path.Base(held)
+	i := slices.Index(parent.inside, name)
+	if i >= 0 {
+		parent.inside = slices.Delete(parent.inside, i, i+1)
+	}
+	delete(t.Files.nodes, held)
+	return false, nil
+}
+
+func (t *Trash) remember(path, aside string) {
+	t.forget(path)
+	t.notes = append(t.notes, domain.Leftover{Path: path, Aside: aside})
+}
+
+func (t *Trash) forget(p string) {
+	kept := t.notes[:0]
+	for _, note := range t.notes {
+		if note.Path == p || note.Aside == p {
+			continue
+		}
+		kept = append(kept, note)
+	}
+	t.notes = kept
 }
 
 func (t *Trash) rekey(from, to string) {

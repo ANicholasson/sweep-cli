@@ -145,9 +145,10 @@ Cache total from `docker system df`.
 
 The exit status is 0 when the Scan read everything and git could answer,
 1 when something beneath a Root could not be read, when git is missing or
-could not answer, or when the output could not be written, and 2 when the
-command line is wrong or a Root is not a directory, in which case nothing
-is scanned.
+could not answer, when a Leftover record is left, or when the output
+could not be written, and 2 when the command line is wrong or a Root is
+not a directory, in which case nothing is scanned. A Leftover names the
+original path and the aside path.
 
     sweep clean --dry-run [--plan file] [--pick path] [--pick-caches Ecosystem] [--kind Kind] [--ecosystem Name] [--stale-days n] [--all] [--no-shared-caches] [Root...]
 
@@ -192,8 +193,8 @@ removed. The run ends with how many Candidates and how much Size are in
 the Plan, what was left out, and how to add one with `--pick`.
 
 The exit status is 0 when the Plan is written and the dry run read
-everything, 1 when something could not be read or the Plan or the output
-could not be written, and 2 when the command line is wrong, a Root is not
+everything, 1 when something could not be read, a Leftover record is left,
+or the Plan or the output could not be written, and 2 when the command line is wrong, a Root is not
 a directory, the configuration file is rejected, a `--pick` path is not a
 Candidate (including one on the Ignore list), a Kind or an Ecosystem is
 not one sweep knows, `--pick-caches` names an Ecosystem with no Shared
@@ -226,7 +227,14 @@ so a run can keep the machine's own trash untouched. A Candidate the trash
 cannot take is reported as a failure and left in place. sweep does not
 delete it, and the rest of the Plan continues.
 The summary lists what was moved to the trash, what was skipped and what
-failed. Space that was moved is not called reclaimed.
+failed. Space that was moved is not called reclaimed. Before the rename,
+the original path and the aside path are recorded inside the Root. The
+record is removed once the Candidate is trashed, deleted, or back at its
+path. A later Clean puts every leftover back before it does anything else,
+and says so. It does not replace a path that is already there. A Candidate
+that is its own Root gets its children back. An interrupt from the keyboard
+finishes the Candidate in hand or moves it back, and the summary names the
+Candidates that were not reached.
 
 `--delete` makes that one run Delete instead of Trash. The output says
 the removal is permanent before anything is removed. Delete uses the same
@@ -238,7 +246,8 @@ is a usage error, and nothing is removed.
 
 The exit status is 0 when every Candidate in the Plan was moved or
 deleted, 1 when a Candidate was skipped or could not be moved or
-deleted, and 2 when the Plan is missing from the command, is malformed
+deleted, when a leftover was put back or stayed, or when a Candidate
+was not reached, and 2 when the Plan is missing from the command, is malformed
 or has an unknown version, a Root or a Candidate is not a clean absolute
 path, `--delete` is set on a dry run, or this operating system has no
 trash yet.
@@ -267,11 +276,13 @@ sweep deletes files, so these rules are non-negotiable:
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
 3. A Clean renames the Candidate aside inside its Root and compares that
-   moved tree with its Fingerprint. A Candidate that is its own Root is
-   renamed to a name inside that Root. A Candidate whose renamed tree no
-   longer matches the Plan is a Skip. A mismatch moves the Candidate
-   back. A change to the original path after the rename is not a change
-   to the moved tree.
+   moved tree with its Fingerprint. Before the rename it records the
+   original path and the aside path inside the Root. The record is removed
+   once the Candidate is trashed, deleted, or back at its path. A Candidate
+   that is its own Root is renamed to a name inside that Root. A Candidate
+   whose renamed tree no longer matches the Plan is a Skip. A mismatch moves
+   the Candidate back. A change to the original path after the rename is not
+   a change to the moved tree.
    A directory or a Link put at that path stays, and a Link is not
    followed.
 

@@ -30,10 +30,22 @@ func (Mover) MoveBack(root, held, path string) error {
 	if err != nil {
 		return err
 	}
-	if contains(pathAbs, heldAbs) && heldAbs != pathAbs {
-		return restoreInside(root, heldAbs, pathAbs)
+	rootAbs, err := absClean(root)
+	if err != nil {
+		return err
 	}
-	return moveNew(heldAbs, root, pathAbs, root)
+	if contains(pathAbs, heldAbs) && heldAbs != pathAbs {
+		if err := restoreInside(rootAbs, heldAbs, pathAbs); err != nil {
+			return err
+		}
+		forgetEither(root, held, path)
+		return nil
+	}
+	if err := moveNew(heldAbs, rootAbs, pathAbs, rootAbs); err != nil {
+		return err
+	}
+	forgetEither(root, held, path)
+	return nil
 }
 
 // Release removes path when it is still the empty directory id names. A
@@ -71,10 +83,21 @@ func renameAside(root, path string) (string, error) {
 	var last error
 	for n := 1; n < 100000; n++ {
 		dest := filepath.Join(parent, fmt.Sprintf(".%s.aside.%d", base, n))
+		if _, statErr := os.Lstat(dest); statErr == nil {
+			continue
+		} else if !os.IsNotExist(statErr) {
+			return "", statErr
+		}
+		// The record is durable before the rename, and it keeps the path
+		// the caller spelled.
+		if err := note(rootAbs, path, dest); err != nil {
+			return "", err
+		}
 		err := moveNew(abs, rootAbs, dest, rootAbs)
 		if err == nil {
 			return dest, nil
 		}
+		_ = forget(rootAbs, path)
 		last = err
 		if !nameTaken(err) {
 			return "", err
@@ -102,30 +125,42 @@ func renameInside(root, path string) (string, error) {
 	base := filepath.Base(path)
 	for n := 1; n < 100000; n++ {
 		name := fmt.Sprintf(".%s.aside.%d", base, n)
-		err := mkdirIn(root, path, name, info.Mode())
-		if os.IsExist(err) {
+		dest := filepath.Join(path, name)
+		if _, statErr := os.Lstat(dest); statErr == nil {
 			continue
+		} else if !os.IsNotExist(statErr) {
+			return "", statErr
 		}
-		if err != nil {
+		if err := note(root, path, dest); err != nil {
 			return "", err
 		}
-		dest := filepath.Join(path, name)
+		err := mkdirIn(root, path, name, info.Mode())
+		if err != nil {
+			_ = forget(root, path)
+			if os.IsExist(err) {
+				continue
+			}
+			return "", err
+		}
 		if err := moveChildren(root, path, dest, name); err != nil {
 			if backErr := restoreInside(root, dest, path); backErr != nil {
 				return "", errors.Join(err, backErr)
 			}
+			_ = forget(root, path)
 			return "", err
 		}
 		if err := setMtimeIn(root, path, name, info.ModTime()); err != nil {
 			if backErr := restoreInside(root, dest, path); backErr != nil {
 				return "", errors.Join(err, backErr)
 			}
+			_ = forget(root, path)
 			return "", err
 		}
 		if err := setModeIn(root, path, name, info.Mode()); err != nil {
 			if backErr := restoreInside(root, dest, path); backErr != nil {
 				return "", errors.Join(err, backErr)
 			}
+			_ = forget(root, path)
 			return "", err
 		}
 		return dest, nil
@@ -139,7 +174,7 @@ func moveChildren(root, path, dest, aside string) error {
 		return err
 	}
 	for _, name := range names {
-		if name == "." || name == ".." || name == aside {
+		if name == "." || name == ".." || name == aside || name == leftoverDir {
 			continue
 		}
 		if err := moveNew(filepath.Join(path, name), root, filepath.Join(dest, name), root); err != nil {

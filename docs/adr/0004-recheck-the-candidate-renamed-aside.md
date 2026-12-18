@@ -8,6 +8,19 @@ A handle already open inside the Candidate can still change the moved tree after
 
 Clean renames the Candidate aside inside its Root, re-checks that moved tree, and then trashes or deletes it or moves it back. A Candidate that is its own Root is renamed to a name inside that Root.
 
+Before the rename, Clean writes a record inside the Root of the original path and the aside path, and syncs it. The record is removed once the Candidate is trashed, deleted, or back at its path. A stop at each step leaves:
+
+1. Before the record. The Candidate is at its path. There is no record.
+2. After the record and before the rename. The Candidate is at its path. The record names an aside path that is not there yet. The next Clean removes the record.
+3. After the rename and before the re-check. The Candidate is at the aside path and the record is left. A Candidate that is its own Root may have only some of its children in the aside directory. The record stays in the Root.
+4. After the re-check and before the removal or the move back. The Candidate is still at the aside path and the record is left.
+5. After the move back and before the record is removed. The Candidate is at its path. The next Clean removes the record.
+6. After Trash and before the record is removed. The Candidate is in the trash. The next Clean removes the record.
+7. After Delete and before the record is removed. The Candidate is deleted. The next Clean removes the record.
+8. After the record is removed. The Candidate is at its path, in the trash, or deleted. No record is left.
+
+A keyboard interrupt finishes the Candidate in hand or moves it back before the process ends. The summary names the Candidates that were not reached. A stop that is not that interrupt, including the process being killed, leaves the record from the step above. The next Clean puts every leftover back before it does anything else. It does not replace a path that is already there. A leftover of a Candidate that is its own Root gets its children back in the Root, except a name that is already there.
+
 ## Considered Options
 
 - **One step that compares the Fingerprint and removes the Candidate together.** Rejected: no filesystem compares a directory tree and removes it as one operation. Delete walks the tree and removes one name at a time. A step that a check only declares atomic cannot be built.

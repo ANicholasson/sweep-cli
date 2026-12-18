@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
@@ -91,6 +93,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return misused
 	}
+	result = withLeftovers(result)
 
 	format := report.Table
 	if *asJSON {
@@ -100,7 +103,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return incomplete
 	}
-	if len(result.Unreadable) > 0 || len(result.Unanswered) > 0 {
+	if len(result.Unreadable) > 0 || len(result.Unanswered) > 0 || len(result.Leftovers) > 0 {
 		return incomplete
 	}
 	return done
@@ -166,6 +169,7 @@ func cleanCommand(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return misused
 	}
+	result = withLeftovers(result)
 	// A Candidate is taken whole, so one that holds an Ignore path cannot
 	// be in the Plan: a Clean would remove that path. The location check
 	// still uses the Candidates the Scan found, so a Plan inside that
@@ -243,7 +247,7 @@ func cleanCommand(args []string, stdout, stderr io.Writer) int {
 		say(stderr, err)
 		return incomplete
 	}
-	if len(result.Unreadable) > 0 {
+	if len(result.Unreadable) > 0 || len(result.Leftovers) > 0 {
 		return incomplete
 	}
 	return done
@@ -278,15 +282,45 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 		}
 		bin = mover
 	}
-	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how)
+	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how, watchInterrupt())
 	if err := report.Clean(stdout, result); err != nil {
 		say(stderr, err)
 		return incomplete
 	}
-	if len(result.Skipped) > 0 || len(result.Failed) > 0 {
+	if len(result.Skipped) > 0 || len(result.Failed) > 0 || len(result.Left) > 0 || len(result.NotReached) > 0 || len(result.Restored) > 0 {
 		return incomplete
 	}
 	return done
+}
+
+// watchInterrupt reports a keyboard interrupt. The process keeps running
+// until the Clean finishes the Candidate in hand or moves it back.
+func watchInterrupt() func() bool {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	var stopped atomic.Bool
+	go func() {
+		<-sig
+		stopped.Store(true)
+		signal.Stop(sig)
+	}()
+	return stopped.Load
+}
+
+// withLeftovers attaches every leftover record under the Scan's Roots.
+// A record that cannot be read is an unread path, so the run is incomplete.
+func withLeftovers(result scan.Result) scan.Result {
+	roots := make([]string, len(result.Roots))
+	for i, root := range result.Roots {
+		roots[i] = string(root)
+	}
+	left, err := trash.Read(roots)
+	if err != nil {
+		result.Unreadable = append(result.Unreadable, scan.Unreadable{Path: strings.Join(roots, ", "), Err: err})
+		return result
+	}
+	result.Leftovers = left
+	return result
 }
 
 // planDestination splits the Plan path into the path to create and the path

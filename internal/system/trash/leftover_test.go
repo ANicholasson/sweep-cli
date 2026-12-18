@@ -1,0 +1,145 @@
+//go:build linux || darwin || windows
+
+package trash
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ANicholasson/sweep-cli/internal/domain"
+	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
+)
+
+func TestRenameAsideRecordsTheAsideBeforeItCanBeLost(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := (Mover{}).RenameAside(dir, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 || left[0].Path != src || left[0].Aside != held {
+		t.Fatalf("records %+v, want %s and %s", left, src, held)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, leftoverDir)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(held, leftoverDir) {
+		t.Fatalf("the aside path is inside the record directory: %s", held)
+	}
+
+	if err := (Mover{}).MoveBack(dir, held, src); err != nil {
+		t.Fatal(err)
+	}
+	left, err = Read([]string{dir})
+	if err != nil || len(left) != 0 {
+		t.Fatalf("record left after move back: %+v, %v", left, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, leftoverDir)); !os.IsNotExist(err) {
+		t.Fatalf("the record directory is still there: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(src, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("moved back is %q, %v", got, err)
+	}
+}
+
+func TestPutBackDoesNotReplaceAPathThatIsAlreadyThere(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(dir, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := (Mover{}).PutBack(dir, readOne(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != clean.PutLeft {
+		t.Fatalf("result %v, want the leftover to stay", result)
+	}
+	got, err := os.ReadFile(filepath.Join(src, "new.txt"))
+	if err != nil || string(got) != "new\n" {
+		t.Fatalf("the path that was already there is %q, %v", got, err)
+	}
+	got, err = os.ReadFile(filepath.Join(held, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the aside tree is %q, %v", got, err)
+	}
+	left, err := Read([]string{dir})
+	if err != nil || len(left) != 1 {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+}
+
+func TestPutBackOfARootMovesChildrenBack(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "other.txt"), []byte("other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(cache, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A stop while children are moving leaves one name back in the Root.
+	if err := os.Rename(filepath.Join(held, "keep.txt"), filepath.Join(cache, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := (Mover{}).PutBack(cache, readOne(t, cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != clean.PutRestored {
+		t.Fatalf("result %v, want the children back", result)
+	}
+	for _, name := range []string{"keep.txt", "other.txt"} {
+		if _, err := os.Lstat(filepath.Join(cache, name)); err != nil {
+			t.Errorf("%s is not back in the Root: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(held); !os.IsNotExist(err) {
+		t.Fatalf("the aside directory is still there: %v", err)
+	}
+}
+
+func readOne(t *testing.T, root string) domain.Leftover {
+	t.Helper()
+	left, err := Read([]string{root})
+	if err != nil || len(left) != 1 {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	return left[0]
+}
