@@ -26,6 +26,7 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/system/files"
 	"github.com/ANicholasson/sweep-cli/internal/system/git"
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 const (
@@ -40,7 +41,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "usage: sweep")
 		_, _ = fmt.Fprintln(stderr, "       sweep scan [--json] [--no-shared-caches] [Root...]")
@@ -55,7 +56,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *showVersion {
 		if _, err := fmt.Fprintln(stdout, "sweep", version()); err != nil {
-			_, _ = fmt.Fprintln(stderr, "sweep:", err)
+			say(stderr, err)
 			return incomplete
 		}
 		return done
@@ -74,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func scanCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep scan", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
 	asJSON := flags.Bool("json", false, "print the Scan as JSON")
 	noShared := flags.Bool("no-shared-caches", false, "do not add Shared cache Roots")
 	given, err := parseInterspersed(flags, args)
@@ -92,7 +93,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 		format = report.JSON
 	}
 	if err := report.Scan(stdout, result, format); err != nil {
-		_, _ = fmt.Fprintln(stderr, "sweep:", err)
+		say(stderr, err)
 		return incomplete
 	}
 	if len(result.Unreadable) > 0 || len(result.Unanswered) > 0 {
@@ -103,7 +104,7 @@ func scanCommand(args []string, stdout, stderr io.Writer) int {
 
 func cleanCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep clean", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(safeWriter{stderr})
 	flags.Usage = func() {
 		writeCleanUsage(stderr)
 		flags.PrintDefaults()
@@ -551,8 +552,49 @@ func writePlan(path string, data []byte) error {
 	return nil
 }
 
-func say(stderr io.Writer, err error) {
-	_, _ = fmt.Fprintln(stderr, "sweep:", strings.ReplaceAll(err.Error(), "\n", "\nsweep: "))
+func say(w io.Writer, err error) {
+	for _, part := range errorText(err) {
+		_, _ = fmt.Fprintln(w, "sweep:", visible.Text(part))
+	}
+}
+
+// errorText splits an errors.Join into one string per error. A newline
+// inside one error stays in that string. visible.Text then writes it as
+// text, so a path cannot add a line.
+func errorText(err error) []string {
+	type joined interface{ Unwrap() []error }
+	if g, ok := err.(joined); ok {
+		var parts []string
+		for _, e := range g.Unwrap() {
+			parts = append(parts, errorText(e)...)
+		}
+		if len(parts) > 0 {
+			return parts
+		}
+	}
+	return []string{err.Error()}
+}
+
+// safeWriter is where the flag package writes. A newline stays, because it
+// ends a line the flag package wrote. Every other control character is
+// written as text, the same way a path is.
+type safeWriter struct{ w io.Writer }
+
+func (s safeWriter) Write(p []byte) (int, error) {
+	var b strings.Builder
+	start := 0
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\n' {
+			b.WriteString(visible.Text(string(p[start:i])))
+			b.WriteByte('\n')
+			start = i + 1
+		}
+	}
+	b.WriteString(visible.Text(string(p[start:])))
+	if _, err := s.w.Write([]byte(b.String())); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 const (

@@ -14,8 +14,9 @@ Status: early development. A Clean is not yet meant for a real directory
 With no arguments, and when standard input and standard output are a
 terminal, sweep opens a list of the Candidates a Scan would find. They
 are grouped by Project. Each row shows a tick, the Size, the Kind, Last
-used and the path. Stale Candidates beneath the Roots the user gave start
-ticked. Shared caches are in their own section and start unticked. Docker
+used and the path. A row is cut to the terminal width by the columns it
+takes on screen, and a cut path keeps its end. Stale Candidates beneath
+the Roots the user gave start ticked. Shared caches are in their own section and start unticked. Docker
 data is shown on its own line and cannot be ticked. The Reason for the
 highlighted Candidate is shown. A total of how many Candidates and how
 much Size are picked updates with every tick. `j` and `k` move, `t`
@@ -57,7 +58,10 @@ unless the shared-caches setting is off or `--no-shared-caches` is given.
 A location outside the home directory is never added. Added Roots are
 marked `added by sweep`. It lists every
 Candidate a Rule recognises, such as a `node_modules` beside a
-`package.json`, with its Size, Kind, path and Reason. A Root that is a
+`package.json`, with its Size, Kind, path and Reason. A control
+character in a path or a name is shown as text in that table, the dry
+run, the Clean's report, the screen and an error message. The JSON
+keeps the real path. A Root that is a
 Link is resolved once, and a Link beneath a Root is not followed. It
 groups Candidates by Project. Shared caches are listed in their own
 group, apart from the Candidates beneath the Roots the user gave. Last used is the newest modification among

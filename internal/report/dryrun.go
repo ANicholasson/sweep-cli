@@ -9,6 +9,7 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 // DryRun writes what a dry run decided. The configuration file comes
@@ -18,6 +19,7 @@ import (
 // Candidates and how much Size are in the Plan, the file the Plan was
 // written to, what was left out, and, when something was left out, how to
 // add it. A path the Scan could not read is listed last, as a Scan lists it.
+// A control character in a path is written as a visible escape.
 //
 //	Configuration
 //	  /config/sweep/config.toml
@@ -59,7 +61,7 @@ func DryRun(w io.Writer, result scan.Result, choices []plan.Choice, dest string)
 				columns := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
 				_, _ = fmt.Fprintln(columns, "SIZE\tKIND\tPATH")
 				for _, row := range g.rows {
-					_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", human(row.Candidate.Size), row.Candidate.Rule.Kind, row.Candidate.Path)
+					_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", human(row.Candidate.Size), row.Candidate.Rule.Kind, visible.Text(row.Candidate.Path))
 				}
 				_ = columns.Flush()
 			}
@@ -119,7 +121,7 @@ func writeSummary(out *bytes.Buffer, choices []plan.Choice, dest string) {
 		omitted = append(omitted, left{row.Reason, 1, row.Candidate.Size})
 	}
 	fmt.Fprintf(out, "%s in the Plan, %s\n", counted(pickedN, "Candidate", "Candidates"), human(pickedSize))
-	fmt.Fprintf(out, "Written to %s\n", dest)
+	fmt.Fprintf(out, "Written to %s\n", visible.Text(dest))
 	if len(omitted) == 0 {
 		out.WriteString("Left out nothing.\n")
 		return

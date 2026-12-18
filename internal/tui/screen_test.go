@@ -244,8 +244,8 @@ func TestANarrowTerminalKeepsTheTick(t *testing.T) {
 			t.Errorf("line is %d columns: %q", len([]rune(line)), line)
 		}
 	}
-	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "picked\n") {
-		t.Fatalf("the tick or the total was clipped away:\n%s", page)
+	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "picked\n") || !strings.Contains(page, "node_modules") {
+		t.Fatalf("the tick, the total or the end of the path was clipped away:\n%s", page)
 	}
 }
 
@@ -639,6 +639,85 @@ func TestAShortReviewAndOutcomeScrollToEveryLine(t *testing.T) {
 	if !strings.Contains(page, "/work/app/out/00") || strings.Contains(page, "/work/stuck") {
 		t.Fatalf("k did not return to the first moved path:\n%s", page)
 	}
+}
+
+func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
+	const width = 80
+	stem := strings.Repeat("Ａ", 50)
+	one := candidate("/work", "/work/"+stem+"甲", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	two := candidate("/work", "/work/"+stem+"乙", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	screen := tui.New(scan.Result{Candidates: []domain.Candidate{one, two}, DockerData: domain.Reported(0)})
+
+	page := screen.Page(width, 40)
+	assertColumns(t, page, width)
+	if !strings.Contains(page, "甲") || !strings.Contains(page, "乙") {
+		t.Fatalf("the ends of the paths are gone:\n%s", page)
+	}
+	row := lineContaining(t, page, "甲")
+	if strings.Contains(row, stem) {
+		t.Fatalf("the row was not cut:\n%s", row)
+	}
+
+	if screen.Press([]byte("\r")) != tui.Review {
+		t.Fatal("enter did not open the review")
+	}
+	review := screen.Page(width, 24)
+	assertColumns(t, review, width)
+	if !strings.Contains(review, "甲") || !strings.Contains(review, "乙") {
+		t.Fatalf("the review lost the ends of the paths:\n%s", review)
+	}
+}
+
+func TestTheScreenDoesNotSendAControlCharacter(t *testing.T) {
+	const raw = "\x1b[2J"
+	project := "/work/" + raw
+	path := project + "/node_modules"
+	screen := tui.New(scan.Result{
+		Candidates: []domain.Candidate{candidate(project, path, domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},
+		DockerData: domain.Reported(0),
+		Unreadable: []scan.Unreadable{{Path: project + "/locked", Err: errors.New("open " + raw)}},
+	})
+	assertEscaped(t, screen.Text())
+	if screen.Press([]byte("\r")) != tui.Review {
+		t.Fatal("enter did not open the review")
+	}
+	assertEscaped(t, screen.Text())
+	assertEscaped(t, screen.Page(80, 24))
+}
+
+func assertColumns(t *testing.T, page string, width int) {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimRight(page, "\n"), "\n") {
+		if n := terminalColumns(line); n > width {
+			t.Errorf("line is %d columns, want at most %d: %q", n, width, line)
+		}
+	}
+}
+
+func assertEscaped(t *testing.T, text string) {
+	t.Helper()
+	if strings.Contains(text, "\x1b") {
+		t.Fatalf("the screen sent a control byte:\n%q", text)
+	}
+	if !strings.Contains(text, `\x1b[2J`) {
+		t.Fatalf("the screen hid the name:\n%s", text)
+	}
+}
+
+// terminalColumns is the width of s on a terminal for the runes these tests
+// draw. A fullwidth letter or a CJK ideograph takes two columns. The rest
+// of these drawings is ASCII and takes one.
+func terminalColumns(s string) int {
+	n := 0
+	for _, r := range s {
+		switch {
+		case r >= 0xFF01 && r <= 0xFF60, r >= 0x4E00 && r <= 0x9FFF:
+			n += 2
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 func TestQuittingTheReviewWritesNothing(t *testing.T) {

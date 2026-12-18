@@ -7,9 +7,12 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/text/width"
+
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/visible"
 )
 
 const (
@@ -328,7 +331,7 @@ func (s Screen) bodyLines() []drawn {
 		if i > 0 {
 			lines = append(lines, drawn{kind: gap})
 		}
-		lines = append(lines, drawn{text: g.heading, kind: heading})
+		lines = append(lines, drawn{text: visible.Text(g.heading), kind: heading})
 		var buf strings.Builder
 		columns := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 		var indexes []int
@@ -396,7 +399,7 @@ func (s Screen) reviewBody() []drawn {
 	columns := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "SIZE\tPATH")
 	for _, c := range rows {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(c.Size), c.Path)
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(c.Size), visible.Text(c.Path))
 	}
 	_ = columns.Flush()
 	for _, text := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
@@ -493,7 +496,7 @@ func (s Screen) diagLines() []drawn {
 	}
 	lines := []drawn{{kind: gap}, {text: notRead}}
 	for _, u := range s.unread {
-		lines = append(lines, drawn{text: fmt.Sprintf("  %s: %v", u.Path, u.Err)})
+		lines = append(lines, drawn{text: fmt.Sprintf("  %s: %s", visible.Text(u.Path), visible.Text(fmt.Sprint(u.Err)))})
 	}
 	return lines
 }
@@ -596,7 +599,7 @@ func windowAround(lines []drawn, hi, budget int) []drawn {
 func texts(lines []drawn) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = line.text
+		out[i] = visible.Text(line.text)
 	}
 	return out
 }
@@ -613,15 +616,90 @@ func clipLines(lines []string, width int) []string {
 	return out
 }
 
-func clip(s string, width int) string {
-	r := []rune(s)
-	if len(r) <= width {
+// clip shortens s to width columns on a terminal. A wide character counts
+// as the columns it takes. A row keeps its start, so the tick stays, and
+// it keeps its end, so two paths that differ only there can be told apart.
+func clip(s string, cols int) string {
+	if columns(s) <= cols {
 		return s
 	}
-	if width <= 3 {
-		return string(r[:width])
+	if cols <= 0 {
+		return ""
 	}
-	return string(r[:width-3]) + "..."
+	if cols <= 3 {
+		return prefixColumns(s, cols)
+	}
+	head := markerColumns(s)
+	if head > cols-3 {
+		head = cols - 3
+	}
+	return prefixColumns(s, head) + "..." + suffixColumns(s, cols-3-head)
+}
+
+func markerColumns(s string) int {
+	if len(s) >= 5 && (strings.HasPrefix(s, "> [") || strings.HasPrefix(s, "  [")) {
+		return 5
+	}
+	// The list note starts with this word, and the path is the rest of the line.
+	if strings.HasPrefix(s, "sweep: ") {
+		return len("sweep: ")
+	}
+	if strings.HasPrefix(s, "> ") || strings.HasPrefix(s, "  ") {
+		return 2
+	}
+	return 0
+}
+
+func columns(s string) int {
+	n := 0
+	for _, r := range s {
+		n += runeColumns(r)
+	}
+	return n
+}
+
+func runeColumns(r rune) int {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func prefixColumns(s string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		w := runeColumns(r)
+		if n+w > cols {
+			break
+		}
+		b.WriteRune(r)
+		n += w
+	}
+	return b.String()
+}
+
+func suffixColumns(s string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	n := 0
+	i := len(runes)
+	for i > 0 {
+		w := runeColumns(runes[i-1])
+		if n+w > cols {
+			break
+		}
+		n += w
+		i--
+	}
+	return string(runes[i:])
 }
 
 func (s *Screen) move(delta int) {
@@ -737,10 +815,10 @@ func shownPath(c domain.Candidate) string {
 	if c.Project != "" {
 		rel, err := filepath.Rel(c.Project, c.Path)
 		if err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-			return rel
+			return visible.Text(rel)
 		}
 	}
-	return c.Path
+	return visible.Text(c.Path)
 }
 
 func box(picked bool) string {
