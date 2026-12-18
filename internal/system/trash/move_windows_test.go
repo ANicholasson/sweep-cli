@@ -5,7 +5,6 @@ package trash
 import (
 	"bytes"
 	"cmp"
-	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"unicode/utf16"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
@@ -217,8 +215,8 @@ func TestALongPathMovesIntoAPrivateTrash(t *testing.T) {
 }
 
 func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	dir := ownVolume(t)
+	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
 	src := filepath.Join(dir, "keep.txt")
 	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -239,26 +237,18 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	if before&syscall.FILE_ATTRIBUTE_READONLY == 0 || before&notIndexed == 0 || before&temporary == 0 || before&syscall.FILE_ATTRIBUTE_HIDDEN != 0 {
 		t.Fatalf("attributes = %#x, want read-only, not-content-indexed, temporary, and visible", before)
 	}
-	putBack(t, dir, src)
-	abs, err := filepath.Abs(src)
-	if err != nil {
+	mover := In(home)
+	if err := mover.Move(dir, src); err != nil {
 		t.Fatal(err)
 	}
-	if err := moveIntoBin(t, dir, src); err != nil {
-		t.Fatal(err)
-	}
-	home, err := recycleBin(abs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held, err := fileAttributes(filepath.Join(home, "$R"+recycledSuffix(t, home, abs)))
+	held, err := fileAttributes(onlyFile(t, filepath.Join(home, "files")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if held&syscall.FILE_ATTRIBUTE_READONLY == 0 || held == syscall.FILE_ATTRIBUTE_HIDDEN {
-		t.Errorf("attributes in the Recycle Bin = %#x, want the original %#x", held, before)
+		t.Errorf("attributes in the trash = %#x, want the original %#x", held, before)
 	}
-	if err := bin(t).Restore(dir, src); err != nil {
+	if err := mover.Restore(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	after, err := fileAttributes(src)
@@ -275,37 +265,34 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 }
 
 func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	dir := ownVolume(t)
+	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
 	src := filepath.Join(dir, "keep.txt")
 	beforeBytes := []byte("keep\n")
 	if err := os.WriteFile(src, beforeBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, src)
 	before := mustID(t, src)
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := moveIntoBin(t, dir, src); err != nil {
+	mover := In(home)
+	if err := mover.Move(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(src); !os.IsNotExist(err) {
 		t.Fatalf("the file is still at %s: %v", src, err)
 	}
-	landed, info := recycleRecord(t, abs)
+	landed := onlyFile(t, filepath.Join(home, "files"))
 	if mustID(t, landed) != before {
-		t.Errorf("the Recycle Bin holds a different file")
+		t.Errorf("the trash holds a different file")
 	}
-	gotPath, gotSize := decodeRecycleRecord(t, info, abs)
-	if gotPath != abs {
-		t.Fatalf("recycle info path = %q, want %s", gotPath, abs)
+	text := onlyInfo(t, home)
+	if !strings.Contains(text, "Path="+escape(abs)+"\n") {
+		t.Fatalf("trash info is %q, want the original path", text)
 	}
-	if gotSize != uint64(len(beforeBytes)) {
-		t.Errorf("recorded size %d, want %d", gotSize, len(beforeBytes))
-	}
-	if err := bin(t).Restore(dir, src); err != nil {
+	if err := mover.Restore(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(src)
@@ -316,13 +303,14 @@ func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 		t.Errorf("restore changed the file identity")
 	}
 	if _, err := os.Lstat(landed); !os.IsNotExist(err) {
-		t.Errorf("the Recycle Bin still holds the file: %v", err)
+		t.Errorf("the trash still holds the file: %v", err)
 	}
 }
 
 func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	dir := ownVolume(t)
+	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
+	mover := In(home)
 	a := filepath.Join(dir, "a", "note.txt")
 	b := filepath.Join(dir, "b", "note.txt")
 	if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
@@ -337,19 +325,17 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	if err := os.WriteFile(b, []byte("b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, a)
-	putBack(t, dir, b)
 	aID, bID := mustID(t, a), mustID(t, b)
-	if err := moveIntoBin(t, dir, a); err != nil {
+	if err := mover.Move(dir, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := moveIntoBin(t, dir, b); err != nil {
+	if err := mover.Move(dir, b); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Restore(dir, a); err != nil {
+	if err := mover.Restore(dir, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Restore(dir, b); err != nil {
+	if err := mover.Restore(dir, b); err != nil {
 		t.Fatal(err)
 	}
 	gotA, err := os.ReadFile(a)
@@ -363,8 +349,9 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 }
 
 func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	dir := ownVolume(t)
+	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
+	mover := In(home)
 	folder := filepath.Join(dir, "dir")
 	child := filepath.Join(folder, "child.txt")
 	if err := os.Mkdir(folder, 0o755); err != nil {
@@ -373,16 +360,15 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	if err := os.WriteFile(child, []byte("child\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, folder)
 	before := mustID(t, folder)
 	childBefore := mustID(t, child)
-	if err := moveIntoBin(t, dir, folder); err != nil {
+	if err := mover.Move(dir, folder); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(folder); !os.IsNotExist(err) {
 		t.Fatalf("the directory is still in place: %v", err)
 	}
-	if err := bin(t).Restore(dir, folder); err != nil {
+	if err := mover.Restore(dir, folder); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(child)
@@ -609,101 +595,16 @@ func putBack(t *testing.T, root, path string) {
 	})
 }
 
-func recycledSuffix(t *testing.T, binDir, abs string) string {
+func onlyFile(t *testing.T, dir string) string {
 	t.Helper()
-	suffix, err := findRecycled(binDir, abs)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return suffix
-}
-
-// documentedBin is <volume>\$Recycle.Bin\<SID>, the folder the shell lists.
-// It does not use the mover's own path helper.
-func documentedBin(t *testing.T, abs string) string {
-	t.Helper()
-	vol := filepath.VolumeName(abs)
-	if vol == "" {
-		t.Fatalf("%s has no volume", abs)
+	if len(entries) != 1 {
+		t.Fatalf("%d files in %s, want one", len(entries), dir)
 	}
-	if !strings.HasSuffix(vol, `\`) {
-		vol += `\`
-	}
-	sid, err := currentSID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(vol, "$Recycle.Bin", sid)
-}
-
-// recycleRecord reads the $I file whose path bytes are abs. The match is
-// the raw UTF-16 path, not the mover's record parser.
-func recycleRecord(t *testing.T, abs string) (payload string, info []byte) {
-	t.Helper()
-	home := documentedBin(t, abs)
-	entries, err := os.ReadDir(home)
-	if err != nil {
-		t.Fatalf("the Recycle Bin: %v", err)
-	}
-	needle := utf16Bytes(utf16.Encode([]rune(abs + "\x00")))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "$I") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(home, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Contains(data, needle) {
-			continue
-		}
-		return filepath.Join(home, "$R"+strings.TrimPrefix(e.Name(), "$I")), data
-	}
-	t.Fatalf("%s is not in the Recycle Bin", abs)
-	return "", nil
-}
-
-// decodeRecycleRecord reads a version-2 $I file. The path length counts
-// UTF-16 code units and includes the NUL, and the file ends at the path.
-func decodeRecycleRecord(t *testing.T, data []byte, abs string) (string, uint64) {
-	t.Helper()
-	if len(data) < 28 {
-		t.Fatalf("the $I record is %d bytes", len(data))
-	}
-	version := binary.LittleEndian.Uint64(data[:8])
-	if version != 2 {
-		t.Fatalf("version %d, want 2", version)
-	}
-	units := utf16.Encode([]rune(abs + "\x00"))
-	n := binary.LittleEndian.Uint32(data[24:28])
-	if int(n) != len(units) {
-		t.Fatalf("path length %d, want %d UTF-16 code units including NUL", n, len(units))
-	}
-	want := 28 + int(n)*2
-	if len(data) != want {
-		t.Fatalf("the $I record is %d bytes, want %d", len(data), want)
-	}
-	chars := make([]uint16, n)
-	for i := range chars {
-		chars[i] = binary.LittleEndian.Uint16(data[28+i*2:])
-	}
-	if chars[len(chars)-1] != 0 {
-		t.Fatal("the path length does not include the NUL")
-	}
-	for i, u := range units {
-		if chars[i] != u {
-			t.Fatalf("the path differs at unit %d", i)
-		}
-	}
-	return string(utf16.Decode(chars[:len(chars)-1])), binary.LittleEndian.Uint64(data[8:16])
-}
-
-func utf16Bytes(units []uint16) []byte {
-	out := make([]byte, len(units)*2)
-	for i, u := range units {
-		binary.LittleEndian.PutUint16(out[i*2:], u)
-	}
-	return out
+	return filepath.Join(dir, entries[0].Name())
 }
 
 func holdExclusive(t *testing.T, path string) syscall.Handle {
