@@ -122,7 +122,12 @@ on macOS, and `AppData/Local/Yarn/Cache` on Windows. sweep does not read
 cache at `.yarn/berry/cache` inside the home directory is not a
 Candidate. A project cache is `.yarn/cache` beside `package.json`, and
 the rest of `.yarn` is left in place. A `.yarn/cache` with no
-`package.json` beside `.yarn` is not a Candidate. The Hugging Face hub
+`package.json` beside `.yarn` is not a Candidate. The bun cache is one
+Candidate of the bun Ecosystem, at `.bun/install/cache` inside the home
+directory on Linux, macOS, and Windows. sweep does not read
+`BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`, a bunfig `[install.cache]`
+directory, or `XDG_CACHE_HOME`. A `.bun/install/cache` outside the home
+directory is not a Candidate. The Hugging Face hub
 at `.cache/huggingface/hub` inside the home directory is split, so each
 directory named `models--*` directly inside it is a Candidate of Kind
 Models. Any other entry there is not, and the hub

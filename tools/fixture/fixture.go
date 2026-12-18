@@ -193,6 +193,22 @@ func yarnCache() []entry {
 	}
 }
 
+func bunCachePath() string {
+	return "home/.bun/install/cache"
+}
+
+func bunCache() []entry {
+	cache := bunCachePath()
+	return []entry{
+		{cache + "/a.zip", file("synthetic bun cache\n")},
+		{cache + "/a-again.zip", hardLink(cache + "/a.zip")},
+	}
+}
+
+func bunLookalike() []entry {
+	return []entry{{"projects/plain/.bun/install/cache/a.zip", file("synthetic bun cache\n")}}
+}
+
 func yarnLookalike() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -285,6 +301,7 @@ var key = answerKey{
 		{Path: npmCachePath(), Kind: domain.Cache.String()},
 		{Path: pnpmStorePath(), Kind: domain.Cache.String()},
 		{Path: yarnCachePath(), Kind: domain.Cache.String()},
+		{Path: bunCachePath(), Kind: domain.Cache.String()},
 		{Path: modelCachePath() + "/models--fake--one", Kind: domain.Models.String()},
 		{Path: modelCachePath() + "/models--fake--two", Kind: domain.Models.String()},
 	},
@@ -296,6 +313,7 @@ var key = answerKey{
 		{Path: "projects/plain/store", Reason: "It only looks like the pnpm store, so it is not a Candidate."},
 		{Path: "projects/plain/.yarn/cache", Reason: "No package.json sits beside .yarn, so it is not a Candidate."},
 		{Path: yarnLookalike(), Reason: "It only looks like the yarn cache, so it is not a Candidate."},
+		{Path: "projects/plain/.bun/install/cache", Reason: "It only looks like the bun cache, so it is not a Candidate."},
 		{Path: "projects/shifted-app/node_modules", Reason: "It is changed between the Plan and the Clean, so the Fingerprint rule keeps it."},
 		{Path: "projects/work-app/dirty", Reason: "It has an uncommitted change, so it is not a Candidate."},
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
@@ -371,7 +389,7 @@ func fill(dir string) error {
 			return err
 		}
 	}
-	for _, e := range slices.Concat(yarnLookalikeEntries(), npmCache(), modelCache(), pnpmStore(), yarnCache(), berryCache()) {
+	for _, e := range slices.Concat(yarnLookalikeEntries(), bunLookalike(), npmCache(), modelCache(), pnpmStore(), yarnCache(), bunCache(), berryCache()) {
 		if err := writeEntry(dir, e); err != nil {
 			return err
 		}
@@ -406,7 +424,7 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath(), yarnCachePath()} {
+	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath(), yarnCachePath(), bunCachePath()} {
 		if err := stampTree(filepath.Join(dir, filepath.FromSlash(rel)), old); err != nil {
 			return err
 		}
