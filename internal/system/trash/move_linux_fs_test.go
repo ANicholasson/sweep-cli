@@ -483,6 +483,95 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		}
 	})
 
+	t.Run("user directory is a link", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		prepareSticky(t, top)
+		outside := filepath.Join(t.TempDir(), "outside")
+		if err := os.Mkdir(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		uidPath := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()))
+		if err := os.Symlink(outside, uidPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, fallback)
+		if _, err := os.Lstat(filepath.Join(outside, "node_modules")); !os.IsNotExist(err) {
+			t.Fatalf("the Link was written through: %v", err)
+		}
+		if target, err := os.Readlink(uidPath); err != nil || target != outside {
+			t.Fatalf("uid link = %s, %v", target, err)
+		}
+	})
+
+	t.Run("user directory cannot be created", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		shared := filepath.Join(top, ".Trash")
+		if err := os.Mkdir(shared, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("tmpfs", shared, "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(shared, unix.MNT_DETACH) })
+		if err := os.Chmod(shared, os.ModeSticky|0o777); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(shared)
+		if err != nil || info.Mode()&os.ModeSticky == 0 {
+			t.Fatalf("shared trash mode %v, %v", info.Mode(), err)
+		}
+		if err := unix.Mount("", shared, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, fallback)
+	})
+
+	t.Run("root through a link is the top directory", func(t *testing.T) {
+		base := t.TempDir()
+		real := mountTmpfsAt(t, filepath.Join(base, "real"))
+		requireOtherDevice(t, data, real)
+		if err := os.Symlink(filepath.Dir(real), filepath.Join(base, "alias")); err != nil {
+			t.Fatal(err)
+		}
+		top := filepath.Join(base, "alias", filepath.Base(real))
+		keep := filepath.Join(top, "keep.txt")
+		if err := os.WriteFile(keep, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m := openMover(t)
+		held, err := m.RenameAside(top, top)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.MoveAs(top, held, top)
+		if err == nil || !strings.Contains(err.Error(), "this file system has no trash") || !strings.Contains(err.Error(), "--delete") {
+			t.Fatalf("MoveAs = %v", err)
+		}
+		uid := strconv.Itoa(os.Getuid())
+		if _, statErr := os.Lstat(filepath.Join(real, ".Trash-"+uid)); !os.IsNotExist(statErr) {
+			t.Fatalf("a trash was created inside the Candidate: %v", statErr)
+		}
+		if err := m.MoveBack(top, held, top); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(keep)
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("restored bytes %q, %v", got, err)
+		}
+	})
+
 	t.Run("root is the top directory", func(t *testing.T) {
 		top := mountTmpfs(t)
 		requireOtherDevice(t, data, top)

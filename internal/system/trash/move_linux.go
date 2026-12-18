@@ -45,7 +45,7 @@ func dataHome() (string, error) {
 	return filepath.Join(home, ".local", "share"), nil
 }
 
-func (m Mover) locate(abs, root string) (string, error) {
+func (m Mover) locate(abs, root, record string) (string, error) {
 	if m.dir != "" {
 		return m.dir, nil
 	}
@@ -73,7 +73,7 @@ func (m Mover) locate(abs, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return topTrash(top)
+	return pickTopTrash(top, record, root)
 }
 
 func recordedPath(m Mover, abs, root, trash string) (string, error) {
@@ -96,34 +96,90 @@ func recordedPath(m Mover, abs, root, trash string) (string, error) {
 }
 
 func relativeInside(rel string) bool {
-	// "." is the top directory. A Candidate that is that Root is renamed
-	// aside inside it, and the info file records the top directory.
-	if rel == "." {
-		return true
-	}
-	if rel == "" || rel == ".." || filepath.IsAbs(rel) {
+	// "." is the top directory itself. Its trash would sit inside the
+	// Candidate, so that path is not a place to record.
+	if rel == "" || rel == "." || rel == ".." || filepath.IsAbs(rel) {
 		return false
 	}
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// topTrash is $topdir/.Trash/$uid when $topdir/.Trash is a directory with
-// the sticky bit set and is not a Link. Otherwise it is $topdir/.Trash-$uid.
-// A failure of the first, including a refusal to create the user directory,
-// falls through to the second. When neither can be used, the error says so.
-func topTrash(top string) (string, error) {
+// pickTopTrash is $topdir/.Trash/$uid when $topdir/.Trash is a directory
+// with the sticky bit set and is not a Link, and that directory can be
+// created without following a Link. Otherwise it is $topdir/.Trash-$uid.
+// A directory that would sit inside the Candidate is not used. When
+// neither can be used, the error says so.
+func pickTopTrash(top, record, root string) (string, error) {
 	uid := strconv.Itoa(os.Getuid())
 	if sharedTrashOK(filepath.Join(top, ".Trash")) {
 		dir := filepath.Join(top, ".Trash", uid)
-		if err := usableTrash(dir); err == nil || os.IsNotExist(err) {
+		if !trashInCandidate(record, root, dir) && prepareTrash(dir) == nil {
 			return dir, nil
 		}
 	}
 	dir := filepath.Join(top, ".Trash-"+uid)
-	if err := usableTrash(dir); err != nil && !os.IsNotExist(err) {
+	if trashInCandidate(record, root, dir) || prepareTrash(dir) != nil {
 		return "", errNoFileSystemTrash
 	}
 	return dir, nil
+}
+
+// prepareTrash creates dir, files and info without following a Link.
+// mkdirat on the parent does not follow a name that is already a Link,
+// so a Link placed in a shared sticky directory is not written through.
+func prepareTrash(dir string) error {
+	parent := filepath.Dir(dir)
+	name := filepath.Base(dir)
+	pfd, err := syscall.Open(parent, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(pfd) }()
+	if err := unix.Mkdirat(pfd, name, 0o700); err != nil && !errors.Is(err, syscall.EEXIST) {
+		return err
+	}
+	cfd, err := unix.Openat(pfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(cfd) }()
+	var st unix.Stat_t
+	if err := unix.Fstat(cfd, &st); err != nil {
+		return err
+	}
+	if st.Uid != uint32(os.Getuid()) {
+		return fmt.Errorf("%s is not a trash directory for this user", dir)
+	}
+	if err := mkdirChild(cfd, "files"); err != nil {
+		return err
+	}
+	return mkdirChild(cfd, "info")
+}
+
+func mkdirChild(dirfd int, name string) error {
+	if err := unix.Mkdirat(dirfd, name, 0o700); err != nil && !errors.Is(err, syscall.EEXIST) {
+		return err
+	}
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
+func volumeTrashReady(m Mover, trash string) bool {
+	return m.dir == "" && m.home != "" && !isHomeTrash(m, trash)
+}
+
+func trashInCandidate(record, root, trash string) bool {
+	if dirInside(record, trash) {
+		return true
+	}
+	resolved, err := resolveAboveRoot(record, root)
+	if err != nil {
+		return false
+	}
+	return dirInside(resolved, trash)
 }
 
 func sharedTrashOK(path string) bool {
@@ -132,24 +188,6 @@ func sharedTrashOK(path string) bool {
 		return false
 	}
 	return info.Mode()&os.ModeSticky != 0
-}
-
-// usableTrash reports whether path can be a trash directory. A missing
-// path is os.ErrNotExist and is left for the caller to create. Creating
-// it here would put a trash inside a Candidate that is the top directory.
-func usableTrash(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fmt.Errorf("%s is not a trash directory", path)
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uint32(os.Getuid()) {
-		return fmt.Errorf("%s is not a trash directory for this user", path)
-	}
-	return nil
 }
 
 // resolveAboveRoot resolves a Link above root, so the top directory is the

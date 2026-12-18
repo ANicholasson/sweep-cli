@@ -59,14 +59,14 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err := refuseMount(heldAbs, root); err != nil {
 		return err
 	}
-	trash, err := m.locate(heldAbs, root)
+	trash, err := m.locate(heldAbs, root, recordAbs)
 	if err != nil {
 		return err
 	}
 	// A trash inside the Candidate would be renamed with it. That includes
-	// a Candidate that is the top of its file system: both trash directories
-	// are under that top. There is no trash, and the tree stays.
-	if dirInside(recordAbs, trash) {
+	// a Candidate that is the top of its file system, spelled through a
+	// Link: both trash directories are under that top. There is no trash.
+	if trashInCandidate(recordAbs, root, trash) {
 		return errNoFileSystemTrash
 	}
 	recorded, err := recordedPath(m, recordAbs, root, trash)
@@ -74,11 +74,13 @@ func (m Mover) moveRecorded(root, held, record string) error {
 		return err
 	}
 	files, info := itemDirs(trash)
-	if err := os.MkdirAll(files, 0o700); err != nil {
-		return trashCreateErr(m, trash, err)
-	}
-	if err := os.MkdirAll(info, 0o700); err != nil {
-		return trashCreateErr(m, trash, err)
+	if !volumeTrashReady(m, trash) {
+		if err := os.MkdirAll(files, 0o700); err != nil {
+			return trashCreateErr(m, trash, err)
+		}
+		if err := os.MkdirAll(info, 0o700); err != nil {
+			return trashCreateErr(m, trash, err)
+		}
 	}
 	name, infoPath, err := place(recorded, recordAbs, files, info)
 	if err != nil {
@@ -103,7 +105,7 @@ func (m Mover) Restore(root, path string) error {
 		return err
 	}
 	abs = filepath.Clean(abs)
-	trash, err := m.locate(abs, root)
+	trash, err := m.locate(abs, root, abs)
 	if err != nil {
 		return err
 	}
@@ -135,10 +137,19 @@ func (m Mover) Restore(root, path string) error {
 // the no-trash failure. A home trash or a directory pinned by In keeps the
 // error from the file system.
 func trashCreateErr(m Mover, trash string, err error) error {
-	if m.dir == "" && m.home != "" && trash != filepath.Join(m.home, "Trash") {
+	if m.dir == "" && m.home != "" && !isHomeTrash(m, trash) {
 		return errNoFileSystemTrash
 	}
 	return err
+}
+
+// isHomeTrash reports the home trash on Linux ($XDG_DATA_HOME/Trash) and
+// on macOS ($HOME/.Trash). A volume trash is neither of those.
+func isHomeTrash(m Mover, trash string) bool {
+	if m.home == "" {
+		return false
+	}
+	return trash == filepath.Join(m.home, "Trash") || trash == filepath.Join(m.home, ".Trash")
 }
 
 func dirInside(parent, child string) bool {
