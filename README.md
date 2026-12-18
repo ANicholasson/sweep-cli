@@ -70,6 +70,8 @@ time. A Candidate last used more than 30 days ago is marked Stale, unless
 the configuration file sets another threshold. A Candidate with no Project
 takes the newest modification inside it. The Scan leaves out a path that
 holds a file git tracks, and a path when git is missing or cannot answer.
+A git command that does not return in time is ended, and that path is one
+git could not answer about.
 A linked worktree is listed when nothing in it is uncommitted or untracked,
 its commits exist on a branch or remote, and it is not locked. An ignored
 file inside it, such as `.env`, does not keep it from being listed. A
@@ -208,6 +210,8 @@ Immediately before it takes a Candidate it re-checks the Git rule and the
 Root rule, renames the Candidate aside inside its Root, and
 re-checks the Fingerprint of that moved tree. A Candidate that fails the
 Git rule or the Root rule is a Skip, and nothing inside it is touched. A
+path git could not answer about fails the Git rule, including when a git
+command does not return in time. A
 Fingerprint that does not match moves the Candidate back, and nothing
 inside it is removed. A change to the original path after the rename is
 not a change to the moved tree. A directory or a Link put at that path

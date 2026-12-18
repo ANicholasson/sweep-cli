@@ -5,20 +5,100 @@ package git
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
+
+// answerWait is how long one git command may run. A normal answer returns
+// well inside it. Past it, the process is ended and the path is one git
+// could not answer about, so the Scan finishes.
+const answerWait = 5 * time.Second
+
+// answerPipeWait is how long to wait, after that deadline, for the output
+// pipes to close. A child the program left behind can hold them open, as
+// a script that runs sleep does, and without this the Scan would wait for
+// that child.
+const answerPipeWait = 100 * time.Millisecond
+
+// errNoAnswer is a git command that did not finish within answerWait.
+var errNoAnswer = errors.New("git could not answer")
 
 // Local is the git program on this machine.
 type Local struct {
 	// Bin is the program to run. Empty runs git from PATH.
 	Bin string
+	// Wait is how long one git command may run. Zero uses answerWait.
+	Wait time.Duration
+	// quiet remembers repositories whose git did not answer. Nil remembers
+	// nothing, so each command waits on its own. Copies of one Local share it.
+	quiet *quietRepos
+}
+
+// Open is the git program on this machine. A repository whose git did not
+// answer is remembered, so a later question about it does not wait again.
+func Open() Local {
+	return Local{quiet: &quietRepos{roots: map[string]struct{}{}}}
+}
+
+// quietRepos is the set of repositories one Local has given up on.
+type quietRepos struct {
+	mu    sync.Mutex
+	roots map[string]struct{}
+}
+
+func (q *quietRepos) has(dir string) bool {
+	if q == nil {
+		return false
+	}
+	key := repoKey(dir)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, ok := q.roots[key]
+	return ok
+}
+
+func (q *quietRepos) add(dir string) {
+	if q == nil {
+		return
+	}
+	key := repoKey(dir)
+	q.mu.Lock()
+	q.roots[key] = struct{}{}
+	q.mu.Unlock()
+}
+
+// repoKey is the work tree that holds dir: the nearest directory at or
+// above it with a .git entry. A directory in no work tree is its own key,
+// so one slow repository is not confused with another.
+func repoKey(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return filepath.Clean(dir)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	abs = filepath.Clean(abs)
+	current := abs
+	for {
+		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		current = parent
+	}
 }
 
 var _ safety.Git = Local{}
@@ -29,7 +109,8 @@ var _ safety.Git = Local{}
 // directory from path upward holds a .git entry. A symlink on the way is
 // followed first, because that is the path git searches. A .git entry git
 // cannot read, including one git skipped to answer from a repository above
-// it, a missing program, and any other failure are Unknown.
+// it, a missing program, a command that does not answer in time, and any
+// other failure are Unknown.
 //
 // A repository nested inside path is a separate work tree. ls-files in path
 // does not list its tracked files, so State asks each nested repository
@@ -62,7 +143,7 @@ func (l Local) fileState(path string) safety.State {
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	out, err := l.git(dir, "ls-files", "-z", "--", ":(literal)"+name)
 	if err == nil {
-		if l.skippedGit(dir) {
+		if l.unanswered(dir) {
 			return safety.Unknown
 		}
 		if len(bytes.Trim(out, "\x00")) == 0 {
@@ -79,7 +160,7 @@ func (l Local) fileState(path string) safety.State {
 func (l Local) ask(path string) safety.State {
 	out, err := l.git(path, "ls-files", "-z")
 	if err == nil {
-		if l.skippedGit(path) {
+		if l.unanswered(path) {
 			return safety.Unknown
 		}
 		if len(bytes.Trim(out, "\x00")) == 0 {
@@ -102,21 +183,55 @@ func notRepository(err error, path string) safety.State {
 }
 
 func (l Local) git(dir string, args ...string) ([]byte, error) {
+	if l.quiet.has(dir) {
+		return nil, errNoAnswer
+	}
+	// Stay in sweep's process group, unlike the reads that copy an index.
+	// An interrupt then ends this process with sweep. The time limit kills
+	// it, and answerPipeWait closes pipes a child still holds.
+	cmd, ctx, cancel := l.prepare(dir, isolatedEnv(), args...)
+	defer cancel()
+	out, err := cmd.Output()
+	return out, l.settle(dir, ctx, err)
+}
+
+// prepare builds a git command that ends at the time limit. The caller
+// starts it. A zero Wait uses answerWait.
+func (l Local) prepare(dir string, env []string, args ...string) (*exec.Cmd, context.Context, context.CancelFunc) {
+	wait := l.Wait
+	if wait <= 0 {
+		wait = answerWait
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	bin := l.Bin
 	if bin == "" {
 		bin = "git"
 	}
-	argv := append(readArgs(dir), args...)
-	cmd := exec.Command(bin, argv...)
-	cmd.Env = isolatedEnv()
-	return cmd.Output()
+	cmd := exec.CommandContext(ctx, bin, append(readArgs(dir), args...)...)
+	cmd.Env = env
+	cmd.WaitDelay = answerPipeWait
+	return cmd, ctx, cancel
 }
 
-// skippedGit reports whether a .git entry below the work tree git answered
-// from is one git did not use. Git skips a .git it cannot read and answers
-// from a repository above it.
-func (l Local) skippedGit(path string) bool {
+// settle turns a command the time limit ended into errNoAnswer and
+// remembers the repository. Any other result is returned as it is.
+func (l Local) settle(dir string, ctx context.Context, err error) error {
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	l.quiet.add(dir)
+	return errNoAnswer
+}
+
+// unanswered reports whether path must not be a Candidate. A .git entry
+// below the work tree git answered from is one git did not use: git skips
+// a .git it cannot read and answers from a repository above it. A command
+// that does not answer in time is the same, so the listing is not trusted.
+func (l Local) unanswered(path string) bool {
 	out, err := l.git(path, "rev-parse", "--show-toplevel")
+	if errors.Is(err, errNoAnswer) {
+		return true
+	}
 	if err != nil {
 		return false
 	}
@@ -356,16 +471,26 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 }
 
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
-	bin := l.Bin
-	if bin == "" {
-		bin = "git"
+	return l.exec(dir, isolatedEnv(), args...)
+}
+
+func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
+	if l.quiet.has(dir) {
+		return nil, nil, 0, errNoAnswer
 	}
-	cmd := exec.Command(bin, append(readArgs(dir), args...)...)
-	cmd.Env = isolatedEnv()
+	cmd, ctx, cancel := l.prepare(dir, env, args...)
+	defer cancel()
+	// Own process group so the time limit ends a child that inherited the
+	// pipes. The index is the repository's own: this read does not copy it.
+	ownGroup(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	err = cmd.Run()
+	err = l.settle(dir, ctx, err)
+	if errors.Is(err, errNoAnswer) {
+		return nil, nil, 0, err
+	}
 	if err == nil {
 		return out.Bytes(), errb.Bytes(), 0, nil
 	}

@@ -1,6 +1,6 @@
 # A Scan when git cannot answer
 
-When git is missing, or a repository's `.git` entry cannot be read, the Scan keeps every path git could not answer about. Those paths are not Candidates. The table names them, the JSON lists them in `unanswered`, and the exit status is 1.
+When git is missing, a repository's `.git` entry cannot be read, or a git command does not return, the Scan keeps every path git could not answer about. Those paths are not Candidates. The table names them, the JSON lists them in `unanswered`, and the exit status is 1. One repository that does not answer costs one wait: a second path in it is named without starting git again.
 
 ## Sub-features
 
@@ -11,11 +11,14 @@ When git is missing, or a repository's `.git` entry cannot be read, the Scan kee
 - `symlink-above` keeps `node_modules` out of the Candidates when the path reaches it through a symlink and the unreadable `.git` is above the real directory.
 - `symlink-beside` lists `node_modules` when the unreadable `.git` sits above the symlink and not above the real directory.
 - `nested-damaged` keeps `node_modules` out of the Candidates when its repository is damaged and sits inside a repository git can read.
+- `never-answers` ends the Scan when git does not return, names both paths of one repository in `unanswered`, and starts git once.
+- `never-table` prints the git section with both paths and exits 1.
 
 ## How to get to it (user POV)
 
 - Run `sweep scan projects` with a `PATH` that has no git.
 - Run `sweep scan --json` on a Project whose `.git/HEAD` is not a git `HEAD`.
+- Run `sweep scan` where the `git` on `PATH` does not return.
 
 ## Driving it with sweep-verify
 
@@ -79,6 +82,24 @@ printf 'garbage\n' > "$N/outer/sub/.git/HEAD"
 ```
 
 `git -C "$N/outer/sub/node_modules" rev-parse --show-toplevel` prints `$N/outer`. Run `"$H" run "$RUN" scan-git/nested-damaged -C "$N" -- scan --json --no-shared-caches "$N/outer"`. Exit status `1`. `candidates` has `$N/outer/other/node_modules` and not `$N/outer/sub/node_modules`. `unanswered` has `$N/outer/sub/node_modules`, with the error `git could not answer`.
+- **A git that never answers.** Build a scratch repository with two Candidates and a `git` that sleeps. The stand-in records each start and the process id of the child it leaves behind.
+
+```bash
+G="$RUN/scratch/git-stall"
+mkdir -p "$G/bin" "$G/app/node_modules" "$G/app/other/node_modules"
+printf '{}\n' > "$G/app/package.json"
+printf 'x\n' > "$G/app/node_modules/a.js"
+printf '{}\n' > "$G/app/other/package.json"
+printf 'x\n' > "$G/app/other/node_modules/b.js"
+git -C "$G/app" init -q -b main
+printf '#!/bin/sh\nprintf x >> "$SWEEP_GIT_LOG"\nsleep 30 &\necho $! >> "$SWEEP_GIT_PIDS"\nwait\n' > "$G/bin/git"
+chmod +x "$G/bin/git"
+: > "$G/starts"
+: > "$G/pids"
+```
+
+`git -C "$G/app" --no-optional-locks rev-parse --is-inside-work-tree` prints `true`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-answers -C "$G" -- scan --json --no-shared-caches "$G/app"`. The helper returns in about 5 seconds with exit status `0`, not `124` from `timeout`. The step's `status` is `1`. stderr is empty. `candidates` is `[]`. `unanswered` has `$G/app/node_modules` and `$G/app/other/node_modules`, each with the error `git could not answer`. `$G/starts` is the one byte `x`.
+- **The same Scan as a table.** Run `: > "$G/starts"`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-table -C "$G" -- scan --no-shared-caches "$G/app"`. The helper returns in about 5 seconds with exit status `0`, not `124`. The step's `status` is `1`. stdout contains `Git could not answer, so a path it might track is not a Candidate`, then `  $G/app/node_modules` and `  $G/app/other/node_modules`. `$G/starts` is the one byte `x`. Then stop the children the stand-in left: `while read -r p; do kill -9 "$p" 2>/dev/null || true; done < "$G/pids"`.
 - **Fixture unchanged.** Every step's `fixture-changes.txt` is empty.
 
 ## Gotchas
@@ -86,3 +107,5 @@ printf 'garbage\n' > "$N/outer/sub/.git/HEAD"
 - An empty `PATH` has to be set only for the sweep process. Setting it for the helper hides `find` and `git`, and the doctor cannot run.
 - Do not damage a `.git` inside the Fixture. The doctor compares that repository with `git ls-files`.
 - The sibling Project has no `.git`. A Scan that keeps it too is keeping more than the unreadable repository.
+- The stand-in is a shell script, so the never-answers steps are driven on Linux and macOS. It leaves a `sleep` child. A stand-in that only execs `sleep` passes even when that child still holds the pipes. Stop the process ids it wrote, or that `sleep` keeps running.
+- Keep the stand-in first on `PATH` for those steps only. The byte in `$G/starts` is the count of git processes, from the script, not from sweep.
