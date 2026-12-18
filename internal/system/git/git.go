@@ -76,9 +76,11 @@ func (q *quietRepos) add(dir string) {
 	q.mu.Unlock()
 }
 
-// repoKey is the work tree that holds dir: the nearest directory at or
-// above it with a .git entry. A directory in no work tree is its own key,
-// so one slow repository is not confused with another.
+// repoKey is the repository that holds dir. The nearest .git entry at or
+// above dir is the start. A directory's .git is that repository. A file's
+// gitdir and commondir name the same repository for the main work tree and
+// every linked worktree, so one slow repository costs one time limit.
+// A directory in no repository is its own key.
 func repoKey(dir string) string {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -90,8 +92,10 @@ func repoKey(dir string) string {
 	abs = filepath.Clean(abs)
 	current := abs
 	for {
-		if _, err := os.Lstat(filepath.Join(current, ".git")); err == nil {
-			return current
+		gitPath := filepath.Join(current, ".git")
+		info, err := os.Lstat(gitPath)
+		if err == nil {
+			return commonGit(current, gitPath, info)
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
@@ -99,6 +103,65 @@ func repoKey(dir string) string {
 		}
 		current = parent
 	}
+}
+
+// commonGit is the git directory shared by a work tree and its linked
+// worktrees. A .git directory is already that directory. A .git file names
+// a git directory, and commondir there names the shared one.
+func commonGit(worktree, gitPath string, info os.FileInfo) string {
+	if info.IsDir() {
+		return cleanKey(gitPath)
+	}
+	data, err := os.ReadFile(gitPath)
+	if err != nil {
+		return cleanKey(worktree)
+	}
+	gitDir, ok := gitdirOf(worktree, data)
+	if !ok {
+		return cleanKey(worktree)
+	}
+	common, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return cleanKey(gitDir)
+	}
+	return cleanKey(resolveGitPath(gitDir, string(common)))
+}
+
+func gitdirOf(worktree string, data []byte) (string, bool) {
+	line := strings.TrimSpace(string(data))
+	const prefix = "gitdir:"
+	if !strings.HasPrefix(line, prefix) {
+		return "", false
+	}
+	raw := strings.TrimSpace(line[len(prefix):])
+	if raw == "" {
+		return "", false
+	}
+	return resolveGitPath(worktree, raw), true
+}
+
+func resolveGitPath(base, raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.ReplaceAll(raw, `\`, "/")
+	raw = filepath.FromSlash(raw)
+	if raw == "" {
+		return base
+	}
+	if filepath.IsAbs(raw) {
+		return raw
+	}
+	return filepath.Join(base, raw)
+}
+
+func cleanKey(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return filepath.Clean(abs)
 }
 
 var _ safety.Git = Local{}

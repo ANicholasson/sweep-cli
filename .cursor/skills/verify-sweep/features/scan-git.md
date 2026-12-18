@@ -1,6 +1,6 @@
 # A Scan when git cannot answer
 
-When git is missing, a repository's `.git` entry cannot be read, or a git command does not return, the Scan keeps every path git could not answer about. Those paths are not Candidates. The table names them, the JSON lists them in `unanswered`, and the exit status is 1. One repository that does not answer costs one wait: a second path in it is named without starting git again.
+When git is missing, a repository's `.git` entry cannot be read, or a git command does not return, the Scan keeps every path git could not answer about. Those paths are not Candidates. The table names them, the JSON lists them in `unanswered`, and the exit status is 1. One repository that does not answer costs one wait. A linked Worktree is that same repository, so a second path, in the main work tree or in a linked Worktree, is named without starting git again.
 
 ## Sub-features
 
@@ -13,6 +13,7 @@ When git is missing, a repository's `.git` entry cannot be read, or a git comman
 - `nested-damaged` keeps `node_modules` out of the Candidates when its repository is damaged and sits inside a repository git can read.
 - `never-answers` ends the Scan when git does not return, names both paths of one repository in `unanswered`, and starts git once.
 - `never-table` prints the git section with both paths and exits 1.
+- `never-worktrees` names every linked Worktree of one repository in `unanswered` after one git start.
 
 ## How to get to it (user POV)
 
@@ -99,7 +100,8 @@ chmod +x "$G/bin/git"
 ```
 
 `git -C "$G/app" --no-optional-locks rev-parse --is-inside-work-tree` prints `true`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-answers -C "$G" -- scan --json --no-shared-caches "$G/app"`. The helper returns in about 5 seconds with exit status `0`, not `124` from `timeout`. The step's `status` is `1`. stderr is empty. `candidates` is `[]`. `unanswered` has `$G/app/node_modules` and `$G/app/other/node_modules`, each with the error `git could not answer`. `$G/starts` is the one byte `x`.
-- **The same Scan as a table.** Run `: > "$G/starts"`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-table -C "$G" -- scan --no-shared-caches "$G/app"`. The helper returns in about 5 seconds with exit status `0`, not `124`. The step's `status` is `1`. stdout contains `Git could not answer, so a path it might track is not a Candidate`, then `  $G/app/node_modules` and `  $G/app/other/node_modules`. `$G/starts` is the one byte `x`. Then stop the children the stand-in left: `while read -r p; do kill -9 "$p" 2>/dev/null || true; done < "$G/pids"`.
+- **The same Scan as a table.** Run `: > "$G/starts"`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-table -C "$G" -- scan --no-shared-caches "$G/app"`. The helper returns in about 5 seconds with exit status `0`, not `124`. The step's `status` is `1`. stdout contains `Git could not answer, so a path it might track is not a Candidate`, then `  $G/app/node_modules` and `  $G/app/other/node_modules`. `$G/starts` is the one byte `x`.
+- **Linked Worktrees of one repository.** Run `: > "$G/starts"`. Run `SWEEP_GIT_LOG="$G/starts" SWEEP_GIT_PIDS="$G/pids" PATH="$G/bin:$PATH" timeout 20 "$H" run "$RUN" scan-git/never-worktrees -- scan --json --no-shared-caches projects/work-app`. The helper returns in about 5 seconds with exit status `0`, not `124`. The step's `status` is `1`. stderr is empty. `candidates` is `[]`. `unanswered` has `$RUN/fixture/projects/work-app/kept`, `$RUN/fixture/projects/work-app/spare`, `$RUN/fixture/projects/work-app/dirty`, `$RUN/fixture/projects/work-app/loose` and `$RUN/fixture/projects/work-app/lost`, each with the error `git could not answer`. `$G/starts` is the one byte `x`. Then stop the children the stand-in left: `while read -r p; do kill -9 "$p" 2>/dev/null || true; done < "$G/pids"`.
 - **Fixture unchanged.** Every step's `fixture-changes.txt` is empty.
 
 ## Gotchas

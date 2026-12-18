@@ -91,6 +91,75 @@ func TestAScanEndsWhenGitNeverAnswers(t *testing.T) {
 	}
 }
 
+// The Answer key lists five paths under projects/work-app: two Worktree
+// Candidates and three Worktree Traps. Each is a linked Worktree of that
+// one repository. The stand-in never returns. Sweep does not report how
+// many git processes it started; the stand-in's log is that count.
+// --no-shared-caches leaves every other Root out.
+func TestAScanOfLinkedWorktreesCostsOneTimeLimit(t *testing.T) {
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.config = filepath.Join(dir, "config")
+	b.home = filepath.Join(dir, "home")
+	if err := os.MkdirAll(b.config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	var paths []string
+	for _, c := range key.Candidates {
+		if strings.HasPrefix(c.Path, "projects/work-app/") {
+			paths = append(paths, at(c.Path))
+		}
+	}
+	for _, trap := range key.Traps {
+		if strings.HasPrefix(trap.Path, "projects/work-app/") {
+			paths = append(paths, at(trap.Path))
+		}
+	}
+	if len(paths) != 5 {
+		t.Fatalf("the Answer key has %d paths under projects/work-app, want the five linked Worktrees", len(paths))
+	}
+	before := listing(t, dir)
+	t.Cleanup(func() {
+		for _, d := range differences(before, listing(t, dir)) {
+			t.Errorf("the Fixture changed during a Scan: %s", d)
+		}
+	})
+	binDir, log, pids := stallGit(t)
+	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+binDir, "SWEEP_GIT_LOG="+log, "SWEEP_GIT_PID="+pids)
+	root := at("projects/work-app")
+
+	started := time.Now()
+	got := b.runWithin(t, 20*time.Second, dir, env, "scan", "--json", "--no-shared-caches", root)
+	elapsed := time.Since(started)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1\n%s", got.status, got.stderr, got.stdout)
+	}
+	out := decode(t, got)
+	for _, c := range out.Candidates {
+		for _, path := range paths {
+			if sameDir(t, c.Path, path) {
+				t.Errorf("listed %s, which git could not answer about", c.Path)
+			}
+		}
+	}
+	for _, path := range paths {
+		if !unansweredPath(t, out, path) {
+			t.Errorf("unanswered = %+v, want %s", out.Unanswered, path)
+		}
+	}
+	if n := lineCount(t, log); n != 1 {
+		t.Errorf("git was started %d times, want 1 for the repository and its linked Worktrees", n)
+	}
+	if elapsed > 15*time.Second {
+		t.Errorf("the Scan waited %s, want one time limit", elapsed)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "kept", "src.txt"))
+	if err != nil || string(body) != "fn main() {}\n" {
+		t.Errorf("kept/src.txt is %q, %v", body, err)
+	}
+}
+
 func TestCleanSkipsWhenGitNeverAnswers(t *testing.T) {
 	b, dir, root, paths := trackedPair(t)
 	planPath := filepath.Join(t.TempDir(), "plan.json")

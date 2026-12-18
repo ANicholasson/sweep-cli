@@ -39,6 +39,66 @@ func TestACommandThatNeverAnswersIsUnknown(t *testing.T) {
 	}
 }
 
+func TestLinkedWorktreesAreOneRepository(t *testing.T) {
+	repo := t.TempDir()
+	gitDir := filepath.Join(repo, ".git")
+	kept := filepath.Join(repo, "kept")
+	spare := filepath.Join(repo, "spare")
+	linkWorktree(t, gitDir, kept, "kept")
+	linkWorktree(t, gitDir, spare, "spare")
+	other := workTree(t)
+
+	mainKey := repoKey(filepath.Join(repo, "note.txt"))
+	if mainKey != repoKey(filepath.Join(kept, "src.txt")) || mainKey != repoKey(filepath.Join(spare, "src.txt")) {
+		t.Fatalf("keys = %s, %s, %s, want one repository", mainKey, repoKey(filepath.Join(kept, "src.txt")), repoKey(filepath.Join(spare, "src.txt")))
+	}
+	if repoKey(other) == mainKey {
+		t.Fatal("a second repository shares the key")
+	}
+
+	bin, log := hangGit(t)
+	local := Open()
+	local.Bin = bin
+	local.Wait = 200 * time.Millisecond
+	started := time.Now()
+	if got := stateWithin(t, local, kept, 5*time.Second); got != safety.Unknown {
+		t.Fatalf("State of a linked worktree = %v, want Unknown", got)
+	}
+	if got := stateWithin(t, local, spare, time.Second); got != safety.Unknown {
+		t.Fatalf("State of a second linked worktree = %v, want Unknown", got)
+	}
+	if got := stateWithin(t, local, repo, time.Second); got != safety.Unknown {
+		t.Fatalf("State of the main work tree = %v, want Unknown", got)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("a repository and its linked worktrees waited %s, want one time limit", elapsed)
+	}
+	if got := startedCount(t, log); got != 1 {
+		t.Fatalf("git was started %d times, want 1", got)
+	}
+}
+
+func linkWorktree(t *testing.T, gitDir, wt, name string) {
+	t.Helper()
+	gd := filepath.Join(gitDir, "worktrees", name)
+	if err := os.MkdirAll(gd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wt, gd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.ToSlash(rel)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gd, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestATimeoutDoesNotSilenceASecondRepository(t *testing.T) {
 	bin, log := hangGit(t)
 	first := workTree(t)
