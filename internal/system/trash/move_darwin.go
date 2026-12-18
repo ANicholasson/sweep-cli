@@ -41,7 +41,13 @@ func (m Mover) locate(abs, root string) (string, error) {
 	return volumeTrash(m.home, abs, root)
 }
 
-func itemDirs(trash string) (string, string) {
+// itemDirs is files and info when this Mover is $SWEEP_TRASH, the same
+// layout as Linux and Windows. The ordinary Trash keeps its own layout:
+// the file in the directory, and the info file in .info.
+func (m Mover) itemDirs(trash string) (string, string) {
+	if m.where != "" {
+		return filepath.Join(trash, "files"), filepath.Join(trash, "info")
+	}
 	return trash, filepath.Join(trash, ".info")
 }
 

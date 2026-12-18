@@ -37,7 +37,7 @@ func (m Mover) locate(string, string) (string, error) {
 	return m.dir, nil
 }
 
-func itemDirs(trash string) (string, string) {
+func (Mover) itemDirs(trash string) (string, string) {
 	return filepath.Join(trash, "files"), filepath.Join(trash, "info")
 }
 

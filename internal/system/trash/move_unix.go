@@ -51,7 +51,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err != nil {
 		return err
 	}
-	files, info := itemDirs(trash)
+	files, info := m.itemDirs(trash)
 	if err := os.MkdirAll(files, 0o700); err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (m Mover) Restore(root, path string) error {
 	if err != nil {
 		return err
 	}
-	files, info := itemDirs(trash)
+	files, info := m.itemDirs(trash)
 	name, infoPath, err := find(abs, info)
 	if err != nil {
 		return err

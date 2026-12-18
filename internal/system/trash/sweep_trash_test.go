@@ -31,7 +31,17 @@ func TestSweepTrashIsTheDirectoryOnEverySystem(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(trashDir, "files", "keep.txt")); err != nil {
 		t.Fatalf("the file is not in $SWEEP_TRASH: %v", err)
 	}
+	if _, err := os.Lstat(filepath.Join(trashDir, ".info")); !os.IsNotExist(err) {
+		t.Fatalf("$SWEEP_TRASH used the macOS info directory: %v", err)
+	}
 	if _, err := os.Lstat(filepath.Join(xdg, "Trash")); !os.IsNotExist(err) {
 		t.Fatalf("XDG_DATA_HOME was used: %v", err)
+	}
+	if err := mover.Restore(dir, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("restored %q, %v", got, err)
 	}
 }
