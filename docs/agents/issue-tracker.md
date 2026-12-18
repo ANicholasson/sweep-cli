@@ -13,6 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **A change on disk**: An issue for a change that moves, renames or deletes anything on disk carries this acceptance criterion: the change states, for each step, what is on disk if the process stops there, and has a test through the built binary for the worst of them.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
