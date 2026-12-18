@@ -160,6 +160,78 @@ func TestAScanOfLinkedWorktreesCostsOneTimeLimit(t *testing.T) {
 	}
 }
 
+// The Fixture's .git is a directory, and each linked Worktree's .git is a
+// gitdir file. A symlink in place of the directory is not in the Fixture,
+// so this tree is built here. The stand-in's log is the start count.
+func TestASymlinkedGitDirectoryCostsOneTimeLimit(t *testing.T) {
+	top := t.TempDir()
+	repo := filepath.Join(top, "app")
+	gitDir := filepath.Join(repo, "gitdir")
+	kept := filepath.Join(repo, "kept")
+	modules := filepath.Join(repo, "node_modules")
+	if err := os.MkdirAll(filepath.Join(gitDir, "worktrees", "kept"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(kept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(gitDir, filepath.Join(repo, ".git")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(kept, filepath.Join(gitDir, "worktrees", "kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, ".git"), []byte("gitdir: "+filepath.ToSlash(rel)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "worktrees", "kept", "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b := build(t)
+	b.config = filepath.Join(top, "config")
+	b.home = filepath.Join(top, "home")
+	if err := os.MkdirAll(b.config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binDir, log, pids := stallGit(t)
+	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+binDir, "SWEEP_GIT_LOG="+log, "SWEEP_GIT_PID="+pids)
+	started := time.Now()
+	got := b.runWithin(t, 20*time.Second, top, env, "scan", "--json", "--no-shared-caches", repo)
+	elapsed := time.Since(started)
+	if got.status != 1 || got.stderr != "" {
+		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1\n%s", got.status, got.stderr, got.stdout)
+	}
+	out := decode(t, got)
+	if !unansweredPath(t, out, modules) || !unansweredPath(t, out, kept) {
+		t.Errorf("unanswered = %+v, want %s and %s", out.Unanswered, modules, kept)
+	}
+	for _, c := range out.Candidates {
+		if sameDir(t, c.Path, modules) || sameDir(t, c.Path, kept) {
+			t.Errorf("listed %s", c.Path)
+		}
+	}
+	if n := lineCount(t, log); n != 1 {
+		t.Errorf("git was started %d times, want 1", n)
+	}
+	if elapsed > 15*time.Second {
+		t.Errorf("the Scan waited %s, want one time limit", elapsed)
+	}
+}
+
 func TestCleanSkipsWhenGitNeverAnswers(t *testing.T) {
 	b, dir, root, paths := trackedPair(t)
 	planPath := filepath.Join(t.TempDir(), "plan.json")

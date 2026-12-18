@@ -69,6 +69,55 @@ func TestReclaimableEndsAChildThatHoldsTheOutput(t *testing.T) {
 	t.Fatalf("sleep %d is still running; the time limit ended the shell and left its child", pid)
 }
 
+func TestAFifoGitEntryIsUnknownAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, ".git"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	got := make(chan safety.State, 1)
+	go func() { got <- (Open()).State(dir) }()
+	select {
+	case state := <-got:
+		if state != safety.Unknown {
+			t.Fatalf("State = %v, want Unknown", state)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("State did not return; a fifo .git was read")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("State waited %s, want an unread .git to be unanswered at once", elapsed)
+	}
+}
+
+func TestABlockingCommondirIsUnknownAtOnce(t *testing.T) {
+	repo := t.TempDir()
+	gd := filepath.Join(repo, "gd")
+	if err := os.MkdirAll(gd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: gd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(gd, "commondir"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	got := make(chan safety.State, 1)
+	go func() { got <- (Open()).State(repo) }()
+	select {
+	case state := <-got:
+		if state != safety.Unknown {
+			t.Fatalf("State = %v, want Unknown", state)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("State did not return; commondir was read")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("State waited %s, want an unread commondir to be unanswered at once", elapsed)
+	}
+}
+
 func recordedPID(t *testing.T, path string) int {
 	t.Helper()
 	data, err := os.ReadFile(path)

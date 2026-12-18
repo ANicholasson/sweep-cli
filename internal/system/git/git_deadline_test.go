@@ -48,11 +48,13 @@ func TestLinkedWorktreesAreOneRepository(t *testing.T) {
 	linkWorktree(t, gitDir, spare, "spare")
 	other := workTree(t)
 
-	mainKey := repoKey(filepath.Join(repo, "note.txt"))
-	if mainKey != repoKey(filepath.Join(kept, "src.txt")) || mainKey != repoKey(filepath.Join(spare, "src.txt")) {
-		t.Fatalf("keys = %s, %s, %s, want one repository", mainKey, repoKey(filepath.Join(kept, "src.txt")), repoKey(filepath.Join(spare, "src.txt")))
+	mainKey := keyOf(t, filepath.Join(repo, "note.txt"))
+	keptKey := keyOf(t, filepath.Join(kept, "src.txt"))
+	spareKey := keyOf(t, filepath.Join(spare, "src.txt"))
+	if mainKey != keptKey || mainKey != spareKey {
+		t.Fatalf("keys = %s, %s, %s, want one repository", mainKey, keptKey, spareKey)
 	}
-	if repoKey(other) == mainKey {
+	if keyOf(t, other) == mainKey {
 		t.Fatal("a second repository shares the key")
 	}
 
@@ -72,6 +74,55 @@ func TestLinkedWorktreesAreOneRepository(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("a repository and its linked worktrees waited %s, want one time limit", elapsed)
+	}
+	if got := startedCount(t, log); got != 1 {
+		t.Fatalf("git was started %d times, want 1", got)
+	}
+}
+
+func keyOf(t *testing.T, dir string) string {
+	t.Helper()
+	key, unread := repoKey(dir, time.Second)
+	if unread {
+		t.Fatalf("repoKey(%s) could not be read", dir)
+	}
+	return key
+}
+
+func TestASymlinkedGitDirectoryIsOneRepository(t *testing.T) {
+	repo := t.TempDir()
+	gitDir := filepath.Join(repo, "gitdir")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(gitDir, filepath.Join(repo, ".git")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	kept := filepath.Join(repo, "kept")
+	linkWorktree(t, gitDir, kept, "kept")
+
+	mainKey := keyOf(t, filepath.Join(repo, "note.txt"))
+	keptKey := keyOf(t, filepath.Join(kept, "src.txt"))
+	if mainKey != keptKey {
+		t.Fatalf("keys = %s and %s, want the symlink and the linked worktree to be one repository", mainKey, keptKey)
+	}
+
+	bin, log := hangGit(t)
+	local := Open()
+	local.Bin = bin
+	local.Wait = 200 * time.Millisecond
+	started := time.Now()
+	if got := stateWithin(t, local, repo, 5*time.Second); got != safety.Unknown {
+		t.Fatalf("State of the main work tree = %v, want Unknown", got)
+	}
+	if got := stateWithin(t, local, kept, time.Second); got != safety.Unknown {
+		t.Fatalf("State of the linked worktree = %v, want Unknown", got)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("a symlinked git directory and its worktree waited %s, want one time limit", elapsed)
 	}
 	if got := startedCount(t, log); got != 1 {
 		t.Fatalf("git was started %d times, want 1", got)

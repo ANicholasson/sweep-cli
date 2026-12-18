@@ -55,36 +55,45 @@ type quietRepos struct {
 	roots map[string]struct{}
 }
 
-func (q *quietRepos) has(dir string) bool {
+// blocks reports whether dir's repository has already failed to answer, or
+// its .git entry cannot be read. A read that does not finish within wait,
+// and a .git that is not a directory, a symlink to one, or a regular file,
+// are unanswered. The Scan does not wait on them forever.
+func (q *quietRepos) blocks(dir string, wait time.Duration) bool {
+	key, unread := repoKey(dir, wait)
 	if q == nil {
-		return false
+		return unread
 	}
-	key := repoKey(dir)
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if unread {
+		q.roots[key] = struct{}{}
+		return true
+	}
 	_, ok := q.roots[key]
 	return ok
 }
 
-func (q *quietRepos) add(dir string) {
+func (q *quietRepos) add(dir string, wait time.Duration) {
 	if q == nil {
 		return
 	}
-	key := repoKey(dir)
+	key, _ := repoKey(dir, wait)
 	q.mu.Lock()
 	q.roots[key] = struct{}{}
 	q.mu.Unlock()
 }
 
 // repoKey is the repository that holds dir. The nearest .git entry at or
-// above dir is the start. A directory's .git is that repository. A file's
-// gitdir and commondir name the same repository for the main work tree and
-// every linked worktree, so one slow repository costs one time limit.
+// above dir is the start. A directory's .git, or a symlink to a directory,
+// is that repository. A file's gitdir and commondir name the same repository
+// for the main work tree and every linked worktree. unread is set when that
+// entry cannot be read, so the path is one git could not answer about.
 // A directory in no repository is its own key.
-func repoKey(dir string) string {
+func repoKey(dir string, wait time.Duration) (string, bool) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return filepath.Clean(dir)
+		return filepath.Clean(dir), false
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
@@ -95,36 +104,116 @@ func repoKey(dir string) string {
 		gitPath := filepath.Join(current, ".git")
 		info, err := os.Lstat(gitPath)
 		if err == nil {
-			return commonGit(current, gitPath, info)
+			return commonGit(current, gitPath, info, wait)
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return abs
+			return abs, false
 		}
 		current = parent
 	}
 }
 
 // commonGit is the git directory shared by a work tree and its linked
-// worktrees. A .git directory is already that directory. A .git file names
-// a git directory, and commondir there names the shared one.
-func commonGit(worktree, gitPath string, info os.FileInfo) string {
-	if info.IsDir() {
-		return cleanKey(gitPath)
+// worktrees. A .git directory, or a symlink to one, is already that
+// directory. A regular file names a git directory, and commondir there
+// names the shared one. Anything else, or a read that does not finish,
+// is unread.
+func commonGit(worktree, gitPath string, info os.FileInfo, wait time.Duration) (string, bool) {
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(gitPath)
+		if err != nil {
+			return cleanKey(worktree), true
+		}
+		st, err := os.Lstat(target)
+		if err != nil {
+			return cleanKey(worktree), true
+		}
+		if st.IsDir() {
+			return cleanKey(target), false
+		}
+		info = st
+		gitPath = target
 	}
-	data, err := os.ReadFile(gitPath)
+	if info.IsDir() {
+		return cleanKey(gitPath), false
+	}
+	// A fifo or other special file blocks in ReadFile. It is not a git
+	// directory and not a gitdir file, so it is not read.
+	if !info.Mode().IsRegular() {
+		return cleanKey(worktree), true
+	}
+	data, err := readFileWithin(gitPath, wait)
 	if err != nil {
-		return cleanKey(worktree)
+		return cleanKey(worktree), true
 	}
 	gitDir, ok := gitdirOf(worktree, data)
 	if !ok {
-		return cleanKey(worktree)
+		return cleanKey(worktree), true
 	}
-	common, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	return commonDir(worktree, gitDir, wait)
+}
+
+// commonDir reads gitDir's commondir. A missing commondir means gitDir is
+// the repository. A commondir that is not a regular file, or that does not
+// finish being read, is unread.
+func commonDir(worktree, gitDir string, wait time.Duration) (string, bool) {
+	info, err := os.Lstat(gitDir)
 	if err != nil {
-		return cleanKey(gitDir)
+		return cleanKey(worktree), true
 	}
-	return cleanKey(resolveGitPath(gitDir, string(common)))
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(gitDir)
+		if err != nil {
+			return cleanKey(worktree), true
+		}
+		info, err = os.Lstat(target)
+		if err != nil {
+			return cleanKey(worktree), true
+		}
+		gitDir = target
+	}
+	if !info.IsDir() {
+		return cleanKey(worktree), true
+	}
+	commonPath := filepath.Join(gitDir, "commondir")
+	cst, err := os.Lstat(commonPath)
+	if err != nil {
+		return cleanKey(gitDir), false
+	}
+	if !cst.Mode().IsRegular() {
+		return cleanKey(worktree), true
+	}
+	common, err := readFileWithin(commonPath, wait)
+	if err != nil {
+		return cleanKey(worktree), true
+	}
+	return cleanKey(resolveGitPath(gitDir, string(common))), false
+}
+
+// readFileWithin reads path. Past wait, the read is unread and the Scan
+// goes on. The read itself is left to finish.
+func readFileWithin(path string, wait time.Duration) ([]byte, error) {
+	if wait <= 0 {
+		wait = answerWait
+	}
+	type got struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan got, 1)
+	go func() {
+		data, err := os.ReadFile(path)
+		ch <- got{data, err}
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case g := <-ch:
+		return g.data, g.err
+	case <-timer.C:
+		return nil, errNoAnswer
+	}
 }
 
 func gitdirOf(worktree string, data []byte) (string, bool) {
@@ -246,7 +335,7 @@ func notRepository(err error, path string) safety.State {
 }
 
 func (l Local) git(dir string, args ...string) ([]byte, error) {
-	if l.quiet.has(dir) {
+	if l.quiet.blocks(dir, l.waitLimit()) {
 		return nil, errNoAnswer
 	}
 	// Stay in sweep's process group, unlike the reads that copy an index.
@@ -282,8 +371,15 @@ func (l Local) settle(dir string, ctx context.Context, err error) error {
 	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return err
 	}
-	l.quiet.add(dir)
+	l.quiet.add(dir, l.waitLimit())
 	return errNoAnswer
+}
+
+func (l Local) waitLimit() time.Duration {
+	if l.Wait > 0 {
+		return l.Wait
+	}
+	return answerWait
 }
 
 // unanswered reports whether path must not be a Candidate. A .git entry
@@ -538,7 +634,7 @@ func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int,
 }
 
 func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
-	if l.quiet.has(dir) {
+	if l.quiet.blocks(dir, l.waitLimit()) {
 		return nil, nil, 0, errNoAnswer
 	}
 	cmd, ctx, cancel := l.prepare(dir, env, args...)
