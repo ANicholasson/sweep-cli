@@ -98,3 +98,26 @@ func TestAnErrorDoesNotSendAControlCharacter(t *testing.T) {
 		t.Fatalf("stderr = %q, want the control character shown", flagged.stderr)
 	}
 }
+
+func TestFlagHelpKeepsItsTabs(t *testing.T) {
+	b := build(t)
+	got := b.run(t, t.TempDir(), "scan", "--jsno")
+	if got.status != 2 || got.stdout != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", got.status, got.stdout, got.stderr)
+	}
+	if !bytes.Contains([]byte(got.stderr), []byte("\tprint the Scan as JSON")) {
+		t.Fatalf("stderr = %q, want a tab before the flag text", got.stderr)
+	}
+	if bytes.Contains([]byte(got.stderr), []byte(`\tprint`)) {
+		t.Fatalf("stderr escaped a layout tab: %q", got.stderr)
+	}
+
+	root := t.TempDir()
+	named := b.run(t, root, "scan", "--no-shared-caches", filepath.Join(root, "a\tb"))
+	if bytes.Contains([]byte(named.stderr), []byte{'\t'}) {
+		t.Fatalf("a tab in a path reached stderr: %q", named.stderr)
+	}
+	if !strings.Contains(named.stderr, `\t`) {
+		t.Fatalf("stderr = %q, want the tab in the path shown as text", named.stderr)
+	}
+}

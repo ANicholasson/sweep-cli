@@ -575,18 +575,19 @@ func errorText(err error) []string {
 	return []string{err.Error()}
 }
 
-// safeWriter is where the flag package writes. A newline stays, because it
-// ends a line the flag package wrote. Every other control character is
-// written as text, the same way a path is.
+// safeWriter is where the flag package writes. A newline ends a line it
+// wrote, and a tab pads its help into columns. Both stay. Every other
+// control character is written as text. A tab inside a path is escaped
+// by visible.Text before that path is printed, so it does not arrive here.
 type safeWriter struct{ w io.Writer }
 
 func (s safeWriter) Write(p []byte) (int, error) {
 	var b strings.Builder
 	start := 0
 	for i := 0; i < len(p); i++ {
-		if p[i] == '\n' {
+		if p[i] == '\n' || p[i] == '\t' {
 			b.WriteString(visible.Text(string(p[start:i])))
-			b.WriteByte('\n')
+			b.WriteByte(p[i])
 			start = i + 1
 		}
 	}

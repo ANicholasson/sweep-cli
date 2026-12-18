@@ -616,9 +616,10 @@ func clipLines(lines []string, width int) []string {
 	return out
 }
 
-// clip shortens s to width columns on a terminal. A wide character counts
-// as the columns it takes. A row keeps its start, so the tick stays, and
-// it keeps its end, so two paths that differ only there can be told apart.
+// clip shortens s to cols columns on a terminal. A wide character counts
+// as the columns it takes. A path keeps its end, so two paths that differ
+// only there can be told apart, and a row keeps its tick. A key hint or a
+// Reason keeps its opening words.
 func clip(s string, cols int) string {
 	if columns(s) <= cols {
 		return s
@@ -629,11 +630,26 @@ func clip(s string, cols int) string {
 	if cols <= 3 {
 		return prefixColumns(s, cols)
 	}
+	if !pathLine(s) {
+		return prefixColumns(s, cols-3) + "..."
+	}
 	head := markerColumns(s)
 	if head > cols-3 {
 		head = cols - 3
 	}
 	return prefixColumns(s, head) + "..." + suffixColumns(s, cols-3-head)
+}
+
+// pathLine reports whether the end of s is a path. The key hint starts
+// with j/k and is not a path, even though it contains a slash.
+func pathLine(s string) bool {
+	if strings.HasPrefix(s, "j/k ") {
+		return false
+	}
+	if strings.HasPrefix(s, "> [") || strings.HasPrefix(s, "  [") || strings.HasPrefix(s, "sweep: ") {
+		return true
+	}
+	return strings.Contains(s, "/") || strings.Contains(s, `\`)
 }
 
 func markerColumns(s string) int {

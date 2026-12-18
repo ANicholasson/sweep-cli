@@ -247,6 +247,24 @@ func TestANarrowTerminalKeepsTheTick(t *testing.T) {
 	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "picked\n") || !strings.Contains(page, "node_modules") {
 		t.Fatalf("the tick, the total or the end of the path was clipped away:\n%s", page)
 	}
+	if !strings.Contains(page, "j/k move") {
+		t.Fatalf("the keys lost their opening words:\n%s", page)
+	}
+}
+
+func TestANarrowReasonKeepsItsOpeningWords(t *testing.T) {
+	reason := "The compiler writes this directory again from the sources and the lockfile."
+	screen := tui.New(scan.Result{
+		Candidates: []domain.Candidate{candidate("/work/app", "/work/app/node_modules", domain.BuildOutput, reason, 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},
+		DockerData: domain.Reported(0),
+	})
+	page := screen.Page(40, 20)
+	if !strings.Contains(page, "The compiler writes") || !strings.Contains(page, "j/k move") {
+		t.Fatalf("a narrow line dropped its opening words:\n%s", page)
+	}
+	if strings.Contains(page, "lockfile.") {
+		t.Fatalf("the Reason was not cut:\n%s", page)
+	}
 }
 
 func TestUnreadPathsLeaveRoomForTheHighlightAndTheTotal(t *testing.T) {
