@@ -562,18 +562,37 @@ func say(w io.Writer, err error) {
 	}
 }
 
-// errorText splits an errors.Join into one string per error. A newline
-// inside one error stays in that string. visible.Text then writes it as
-// text, so a path cannot add a line.
+// errorText splits an errors.Join into one string per error, including a
+// join wrapped by fmt.Errorf. The wrapper's prefix stays on the first
+// line. A newline inside one error stays in that string. visible.Text
+// then writes it as text, so a path cannot add a line.
 func errorText(err error) []string {
+	if err == nil {
+		return []string{""}
+	}
 	type joined interface{ Unwrap() []error }
 	if g, ok := err.(joined); ok {
 		var parts []string
 		for _, e := range g.Unwrap() {
-			parts = append(parts, errorText(e)...)
+			if e != nil {
+				parts = append(parts, errorText(e)...)
+			}
 		}
 		if len(parts) > 0 {
 			return parts
+		}
+	}
+	type single interface{ Unwrap() error }
+	if u, ok := err.(single); ok {
+		if inner := u.Unwrap(); inner != nil {
+			if _, ok := inner.(joined); ok {
+				parts := errorText(inner)
+				full, tail := err.Error(), inner.Error()
+				if len(parts) > 0 && strings.HasSuffix(full, tail) {
+					parts[0] = strings.TrimSuffix(full, tail) + parts[0]
+					return parts
+				}
+			}
 		}
 	}
 	return []string{err.Error()}

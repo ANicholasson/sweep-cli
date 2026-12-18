@@ -264,6 +264,9 @@ type drawn struct {
 	text string
 	kind kind
 	keep bool
+	// tail is the path cell at the end of text. A cut shortens only that
+	// cell and keeps the columns before it. The end of the path stays.
+	tail string
 }
 
 func (s Screen) Text() string {
@@ -320,8 +323,8 @@ func (s Screen) Page(width, height int) string {
 		bodyBudget = remaining
 	}
 	diag = fitDiag(diag, remaining-bodyBudget)
-	window := clipLines(texts(windowAround(body, hi, bodyBudget)), width)
-	parts := append(append(window, clipLines(texts(footer), width)...), clipLines(texts(diag), width)...)
+	window := clipLines(windowAround(body, hi, bodyBudget), width)
+	parts := append(append(window, clipLines(footer, width)...), clipLines(diag, width)...)
 	return strings.Join(parts, "\n") + "\n"
 }
 
@@ -347,6 +350,9 @@ func (s Screen) bodyLines() []drawn {
 		}
 		for j, text := range rendered {
 			line := drawn{text: text, kind: candidate}
+			if j < len(g.rows) {
+				line.tail = shownPath(g.rows[j].candidate)
+			}
 			if j < len(indexes) && s.choose[s.at] == indexes[j] {
 				line.keep = true
 			}
@@ -402,8 +408,13 @@ func (s Screen) reviewBody() []drawn {
 		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(c.Size), visible.Text(c.Path))
 	}
 	_ = columns.Flush()
-	for _, text := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
-		lines = append(lines, drawn{text: text})
+	rendered := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	for i, text := range rendered {
+		line := drawn{text: text}
+		if i > 0 && i-1 < len(rows) {
+			line.tail = visible.Text(rows[i-1].Path)
+		}
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -450,8 +461,8 @@ func pageAround(body, footer []drawn, focus, width, height int) string {
 		budget = 0
 	}
 	body = markFocus(body, focus)
-	window := clipLines(texts(windowFrom(body, focus, budget)), width)
-	parts := append(window, clipLines(texts(foot), width)...)
+	window := clipLines(windowFrom(body, focus, budget), width)
+	parts := append(window, clipLines(foot, width)...)
 	return strings.Join(parts, "\n") + "\n"
 }
 
@@ -608,18 +619,56 @@ func joinDrawn(lines []drawn) string {
 	return strings.Join(texts(lines), "\n") + "\n"
 }
 
-func clipLines(lines []string, width int) []string {
+func clipLines(lines []drawn, width int) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = clip(line, width)
+		out[i] = clipOne(line, width)
 	}
 	return out
 }
 
-// clip shortens s to cols columns on a terminal. A wide character counts
-// as the columns it takes. A path keeps its end, so two paths that differ
-// only there can be told apart, and a row keeps its tick. A key hint or a
-// Reason keeps its opening words.
+// clipOne shortens a line to cols columns. A row cuts only its path cell,
+// so the Size, the Kind and Last used stay, and the path keeps its end.
+// A wide character counts as the columns it takes. A key hint or a Reason
+// keeps its opening words.
+func clipOne(line drawn, cols int) string {
+	s := visible.Text(line.text)
+	tail := visible.Text(line.tail)
+	if tail != "" && strings.HasSuffix(s, tail) {
+		return clipPath(s[:len(s)-len(tail)], tail, cols)
+	}
+	return clip(s, cols)
+}
+
+// clipPath keeps the columns before the path. The path is cut to the room
+// that is left, and it keeps its end.
+func clipPath(prefix, path string, cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	if columns(prefix)+columns(path) <= cols {
+		return prefix + path
+	}
+	room := cols - columns(prefix)
+	if room <= 0 {
+		// The columns before the path already fill the screen. Keep their
+		// start, which is the tick, the Size and the Kind.
+		if cols <= 3 {
+			return prefixColumns(prefix, cols)
+		}
+		return prefixColumns(prefix, cols-3) + "..."
+	}
+	if columns(path) <= room {
+		return prefix + path
+	}
+	if room <= 3 {
+		return prefix + prefixColumns(path, room)
+	}
+	return prefix + "..." + suffixColumns(path, room-3)
+}
+
+// clip shortens s to cols columns on a terminal. A path that is the whole
+// line keeps its end. A key hint or a Reason keeps its opening words.
 func clip(s string, cols int) string {
 	if columns(s) <= cols {
 		return s

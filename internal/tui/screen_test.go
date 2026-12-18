@@ -244,8 +244,8 @@ func TestANarrowTerminalKeepsTheTick(t *testing.T) {
 			t.Errorf("line is %d columns: %q", len([]rune(line)), line)
 		}
 	}
-	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "picked\n") || !strings.Contains(page, "node_modules") {
-		t.Fatalf("the tick, the total or the end of the path was clipped away:\n%s", page)
+	if !strings.Contains(page, "> [x]") || !strings.Contains(page, "1.0 KiB") || !strings.Contains(page, "Dependencies") || !strings.Contains(page, "picked\n") {
+		t.Fatalf("the tick, the Size, the Kind or the total was clipped away:\n%s", page)
 	}
 	if !strings.Contains(page, "j/k move") {
 		t.Fatalf("the keys lost their opening words:\n%s", page)
@@ -675,6 +675,9 @@ func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
 	if strings.Contains(row, stem) {
 		t.Fatalf("the row was not cut:\n%s", row)
 	}
+	if !strings.Contains(row, "1.0 KiB") || !strings.Contains(row, "Dependencies") || !strings.Contains(row, "2026-09-01 00:00:00Z") {
+		t.Fatalf("a cut path dropped the Size, the Kind or Last used:\n%s", row)
+	}
 
 	if screen.Press([]byte("\r")) != tui.Review {
 		t.Fatal("enter did not open the review")
@@ -683,6 +686,10 @@ func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
 	assertColumns(t, review, width)
 	if !strings.Contains(review, "甲") || !strings.Contains(review, "乙") {
 		t.Fatalf("the review lost the ends of the paths:\n%s", review)
+	}
+	reviewRow := lineContaining(t, review, "甲")
+	if !strings.Contains(reviewRow, "1.0 KiB") || strings.Contains(reviewRow, stem) {
+		t.Fatalf("the review cut the Size or kept the whole path:\n%s", reviewRow)
 	}
 }
 
