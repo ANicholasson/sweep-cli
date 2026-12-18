@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -298,23 +299,17 @@ const dockerStandInOutput = "{\"Type\":\"Images\",\"Size\":\"1.5kB\"}\n" +
 
 // dockerStandIn is a directory whose docker answers system df and nothing
 // else. It is placed first on PATH so a test of the built binary does not
-// reach a Docker daemon.
+// reach a Docker daemon. On Windows the program is docker.exe. The adapter
+// starts docker with CreateProcess, which does not run a batch file.
 func dockerStandIn(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		return dockerExeStandIn(t)
+	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "answer.txt")
 	if err := os.WriteFile(out, []byte(dockerStandInOutput), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		script := "@echo off\r\n" +
-			"if not \"%1\"==\"system\" exit /b 2\r\n" +
-			"if not \"%2\"==\"df\" exit /b 2\r\n" +
-			"type \"" + out + "\"\r\n"
-		if err := os.WriteFile(filepath.Join(dir, "docker.cmd"), []byte(script), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return dir
 	}
 	script := "#!/bin/sh\n" +
 		"if [ \"$1\" != system ] || [ \"$2\" != df ]; then\n" +
@@ -326,6 +321,86 @@ func dockerStandIn(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+var (
+	dockerExeOnce sync.Once
+	dockerExeDir  string
+	dockerExeErr  error
+)
+
+// dockerExeStandIn compiles docker.exe once. Each test gets the same
+// directory, which holds only that program.
+func dockerExeStandIn(t *testing.T) string {
+	t.Helper()
+	dockerExeOnce.Do(func() {
+		dockerExeDir, dockerExeErr = compileDockerExe()
+	})
+	if dockerExeErr != nil {
+		t.Fatal(dockerExeErr)
+	}
+	return dockerExeDir
+}
+
+func compileDockerExe() (string, error) {
+	src, err := os.MkdirTemp("", "sweep-docker-src-")
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "sweep-docker-bin-")
+	if err != nil {
+		return "", err
+	}
+	program := "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n" +
+		"\tif len(os.Args) != 5 || os.Args[1] != \"system\" || os.Args[2] != \"df\" || os.Args[3] != \"--format\" || os.Args[4] != \"{{json .}}\" {\n" +
+		"\t\tfmt.Fprintf(os.Stderr, \"refusing %q\\n\", os.Args[1:])\n" +
+		"\t\tos.Exit(2)\n" +
+		"\t}\n" +
+		"\tfmt.Print(" + strconv.Quote(dockerStandInOutput) + ")\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte(program), 0o644); err != nil {
+		return "", err
+	}
+	mod := "module stubdocker\n\ngo " + goModVersion(runtime.Version()) + "\n"
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte(mod), 0o644); err != nil {
+		return "", err
+	}
+	out := filepath.Join(dir, "docker.exe")
+	cmd := exec.Command("go", "build", "-o", out, ".")
+	cmd.Dir = src
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build docker stand-in: %w\n%s", err, msg)
+	}
+	return dir, nil
+}
+
+// goModVersion is the go line of the stand-in's go.mod. A toolchain suffix
+// is not a version that line accepts.
+func goModVersion(v string) string {
+	v = strings.TrimPrefix(v, "go")
+	i := 0
+	for i < len(v) && (v[i] == '.' || (v[i] >= '0' && v[i] <= '9')) {
+		i++
+	}
+	return v[:i]
+}
+
+func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
+	dir := dockerStandIn(t)
+	name := "docker"
+	if runtime.GOOS == "windows" {
+		name = "docker.exe"
+	}
+	bin := filepath.Join(dir, name)
+	cmd := exec.Command(bin, "system", "df", "--format", "{{json .}}")
+	out, err := cmd.Output()
+	if err != nil || string(out) != dockerStandInOutput {
+		t.Fatalf("stdout = %q, %v", out, err)
+	}
+	bad := exec.Command(bin, "info")
+	if err := bad.Run(); err == nil {
+		t.Fatal("a command other than system df succeeded")
+	}
 }
 
 // prependPath puts dirs at the front of PATH and drops every other spelling
