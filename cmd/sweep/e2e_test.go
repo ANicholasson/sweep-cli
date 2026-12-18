@@ -19,12 +19,6 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
-func TestMain(m *testing.M) {
-	code := m.Run()
-	sweeptest.CloseDockerStandIn()
-	os.Exit(code)
-}
-
 type binaries struct {
 	sweep, fixture string
 	config         string
@@ -312,8 +306,11 @@ func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
 	if err := bad.Run(); err == nil {
 		t.Fatal("a command other than system df succeeded")
 	}
-	if again := sweeptest.DockerStandIn(t); again != dir {
-		t.Fatalf("second stand-in %s, want the same directory %s", again, dir)
+	again := sweeptest.DockerStandIn(t)
+	second := exec.Command(filepath.Join(again, name), "system", "df", "--format", "{{json .}}")
+	out, err = second.Output()
+	if err != nil || string(out) != sweeptest.DockerStandInOutput {
+		t.Fatalf("second stand-in stdout = %q, %v", out, err)
 	}
 }
 
