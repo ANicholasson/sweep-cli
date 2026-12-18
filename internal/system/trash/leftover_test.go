@@ -400,6 +400,30 @@ func TestANarrowerRootSeesTheRecordBesideTheCandidate(t *testing.T) {
 	}
 }
 
+func TestARecordUnderAnAsideNamedParentIsFound(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, ".cache.aside.1")
+	src := filepath.Join(parent, "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil || len(left) != 1 || left[0].Path != src || left[0].Aside != held {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	if left[0].Dir != filepath.Join(parent, domain.RecordDir) {
+		t.Fatalf("record directory %s", left[0].Dir)
+	}
+}
+
 func TestRenameAsideWhenTheRootIsNotWritable(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("only an account that is not root can be refused a directory by its mode")

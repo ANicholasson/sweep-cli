@@ -247,30 +247,46 @@ func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool)
 		if e.Name() != domain.RecordDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		full := filepath.Join(dir, e.Name())
-		items, err := readRecordDir(root, full)
-		if err != nil {
+		if err := takeRecords(root, filepath.Join(dir, e.Name()), out, seen); err != nil {
 			return err
-		}
-		for _, item := range items {
-			key := item.Path + "\n" + item.Aside
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			*out = append(*out, item)
 		}
 	}
 	for _, e := range entries {
 		if e.Name() == domain.RecordDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
 			continue
 		}
+		full := filepath.Join(dir, e.Name())
+		// An aside tree is not walked. A record beside a Candidate whose
+		// parent is itself an aside name still has to be read.
 		if strings.Contains(e.Name(), ".aside.") {
+			if err := takeRecords(root, filepath.Join(full, domain.RecordDir), out, seen); err != nil {
+				return err
+			}
 			continue
 		}
-		if err := walkRecords(root, filepath.Join(dir, e.Name()), out, seen); err != nil {
+		if err := walkRecords(root, full, out, seen); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func takeRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool) error {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	items, err := readRecordDir(root, dir)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		key := item.Path + "\n" + item.Aside
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		*out = append(*out, item)
 	}
 	return nil
 }
