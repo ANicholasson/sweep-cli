@@ -193,6 +193,38 @@ func TestAWorkTreeRootDifferentFromTheGitDirectoryIsTracked(t *testing.T) {
 	}
 }
 
+func TestDirPrefixesStopAtASymlink(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(app, filepath.Join(root, "link")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if got := dirPrefixes(root, "link/a.js"); len(got) != 0 {
+		t.Fatalf("prefixes through a symlink = %d, want none", len(got))
+	}
+	got := dirPrefixes(root, "app/a.js")
+	if len(got) != 1 || got[0].rel != "app" {
+		t.Fatalf("prefixes = %q, want app", relsOf(got))
+	}
+}
+
+func relsOf(dirs []indexedDir) []string {
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = d.rel
+	}
+	return out
+}
+
 func TestJunctionTargetsKeepUNCAndVolumePaths(t *testing.T) {
 	vol := `\\?\Volume{11111111-2222-3333-4444-555555555555}\repo`
 	got := map[string]string{
@@ -489,7 +521,9 @@ func TestAFailedGitQuestionIsUnknown(t *testing.T) {
 		git(t, outer, "add", "-f", "app")
 		git(t, outer, "commit", "-q", "-m", "Track")
 		git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
-		t.Setenv("SWEEP_FAIL_ARG", ":(literal)")
+		// :(literal,icase) is the case-folded form. The closing paren of
+		// :(literal) is not a prefix of that form.
+		t.Setenv("SWEEP_FAIL_ARG", ":(literal")
 		got := local.State(filepath.Join(outer, "app", "node_modules"))
 		if got != safety.Unknown {
 			t.Errorf("State = %v, want Unknown", got)
