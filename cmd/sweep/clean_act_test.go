@@ -122,7 +122,12 @@ func TestCleanOfASharedCacheRestoresItsDirectoryMode(t *testing.T) {
 	}
 
 	trashDir := filepath.Join(b.data, "Trash")
-	if err := trash.In(trashDir).Restore(filepath.Dir(cache), cache); err != nil {
+	t.Setenv("SWEEP_TRASH", trashDir)
+	mover, err := trash.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mover.Restore(filepath.Dir(cache), cache); err != nil {
 		t.Fatal(err)
 	}
 	if after := directoryMode(t, cache); after != before {
