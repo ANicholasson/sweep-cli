@@ -80,6 +80,23 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	case pathErr != nil && !os.IsNotExist(pathErr):
 		return 0, pathErr
 	case asideErr != nil:
+		// A record carried into an aside does not mean the nested
+		// Candidate is gone. Its aside path is missing only while the
+		// parent is still aside. Put that nested tree back beside the
+		// record, and leave the record when that cannot be done yet.
+		if carriedAside(dir) {
+			restored, err := restoreCarried(rootAbs, dir, path, aside)
+			if err != nil {
+				return 0, err
+			}
+			if !restored {
+				return clean.PutLeft, nil
+			}
+			if err := dropRecord(rootAbs, dir, path); err != nil {
+				return 0, err
+			}
+			return clean.PutRestored, nil
+		}
 		if err := dropRecord(rootAbs, dir, path); err != nil {
 			return 0, err
 		}
@@ -269,6 +286,59 @@ func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool)
 		}
 	}
 	return nil
+}
+
+// carriedAside reports whether dir, the record directory, sits inside a
+// directory whose name is an aside name.
+func carriedAside(dir string) bool {
+	cur := filepath.Dir(dir)
+	for {
+		if strings.Contains(filepath.Base(cur), ".aside.") {
+			return true
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			return false
+		}
+		cur = next
+	}
+}
+
+// restoreCarried puts a nested leftover back in the directory that holds
+// the record. The recorded aside path is not there while a parent of that
+// directory is still aside. False means the nested tree was not moved.
+func restoreCarried(root, dir, path, aside string) (bool, error) {
+	home := filepath.Dir(dir)
+	localAside := filepath.Join(home, filepath.Base(aside))
+	localPath := filepath.Join(home, filepath.Base(path))
+	info, err := os.Lstat(localAside)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, nil
+	}
+	if _, err := os.Lstat(localPath); err == nil {
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	if err := beneathRoot(root, localAside); err != nil {
+		return false, err
+	}
+	if err := beneathRoot(root, localPath); err != nil {
+		return false, err
+	}
+	if err := moveNew(localAside, root, localPath, root); err != nil {
+		if nameTaken(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func takeRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool) error {
