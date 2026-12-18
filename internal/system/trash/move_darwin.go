@@ -26,7 +26,7 @@ func Open() (Mover, error) {
 	return Mover{home: home}, nil
 }
 
-func (m Mover) locate(abs, root, _ string) (string, error) {
+func (m Mover) locate(abs, root, _ string, _ bool) (string, error) {
 	if m.dir != "" {
 		return m.dir, nil
 	}
@@ -141,6 +141,10 @@ func volumeTrashReady(Mover, string) bool { return false }
 func trashInCandidate(record, root, trash string) bool {
 	if dirInside(record, trash) {
 		return true
+	}
+	info, err := os.Lstat(record)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return false
 	}
 	resolved, err := resolvedForVolume(record, root)
 	if err != nil {

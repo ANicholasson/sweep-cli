@@ -45,7 +45,7 @@ func dataHome() (string, error) {
 	return filepath.Join(home, ".local", "share"), nil
 }
 
-func (m Mover) locate(abs, root, record string) (string, error) {
+func (m Mover) locate(abs, root, record string, create bool) (string, error) {
 	if m.dir != "" {
 		return m.dir, nil
 	}
@@ -73,7 +73,7 @@ func (m Mover) locate(abs, root, record string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pickTopTrash(top, record, root)
+	return pickTopTrash(top, record, root, create)
 }
 
 func recordedPath(m Mover, abs, root, trash string) (string, error) {
@@ -109,19 +109,36 @@ func relativeInside(rel string) bool {
 // created without following a Link. Otherwise it is $topdir/.Trash-$uid.
 // A directory that would sit inside the Candidate is not used. When
 // neither can be used, the error says so.
-func pickTopTrash(top, record, root string) (string, error) {
+func pickTopTrash(top, record, root string, create bool) (string, error) {
 	uid := strconv.Itoa(os.Getuid())
 	if sharedTrashOK(filepath.Join(top, ".Trash")) {
 		dir := filepath.Join(top, ".Trash", uid)
-		if !trashInCandidate(record, root, dir) && prepareTrash(dir) == nil {
+		if !trashInCandidate(record, root, dir) && trashReady(dir, create) {
 			return dir, nil
 		}
 	}
 	dir := filepath.Join(top, ".Trash-"+uid)
-	if trashInCandidate(record, root, dir) || prepareTrash(dir) != nil {
+	if trashInCandidate(record, root, dir) {
+		return "", errNoFileSystemTrash
+	}
+	if create && prepareTrash(dir) != nil {
 		return "", errNoFileSystemTrash
 	}
 	return dir, nil
+}
+
+// trashReady reports whether dir can be used. A lookup does not create it.
+// A move creates it without following a Link, and a failure falls back.
+func trashReady(dir string, create bool) bool {
+	if create {
+		return prepareTrash(dir) == nil
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == uint32(os.Getuid())
 }
 
 // prepareTrash creates dir, files and info without following a Link.
@@ -175,6 +192,12 @@ func trashInCandidate(record, root, trash string) bool {
 	if dirInside(record, trash) {
 		return true
 	}
+	// A Candidate that is a Link is renamed as a Link. A trash in the
+	// directory it points at is not inside the Link, so do not follow it.
+	info, err := os.Lstat(record)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
 	resolved, err := resolveAboveRoot(record, root)
 	if err != nil {
 		return false
@@ -209,14 +232,22 @@ func resolveAboveRoot(path, root string) (string, error) {
 		}
 		return filepath.Join(resolved, rel), nil
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	// contains does not treat Root "/" as containing other paths, so this
+	// branch is what runs for that Root. Resolve the parent only. The final
+	// component stays spelled, including when it is a Link.
+	parent := filepath.Dir(path)
+	base := filepath.Base(path)
+	if parent == path {
+		return path, nil
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return "", err
 		}
 		return path, nil
 	}
-	return resolved, nil
+	return filepath.Join(resolvedParent, base), nil
 }
 
 func topDir(path, root string) (string, error) {

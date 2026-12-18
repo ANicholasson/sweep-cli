@@ -572,6 +572,55 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		}
 	})
 
+	t.Run("a link is not the directory it points at", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		keep := filepath.Join(top, "keep.txt")
+		if err := os.WriteFile(keep, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(top, "link")
+		if err := os.Symlink(top, link); err != nil {
+			t.Fatal(err)
+		}
+		m := openMover(t)
+		if err := m.Move(string(filepath.Separator), link); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(keep)
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("the directory the Link points at changed: %q, %v", got, err)
+		}
+		if _, err := os.Lstat(link); !os.IsNotExist(err) {
+			t.Fatalf("the Link is still in place: %v", err)
+		}
+		trashed := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()), "files", "link")
+		target, err := os.Readlink(trashed)
+		if err != nil || target != top {
+			t.Fatalf("trashed link target %s, %v", target, err)
+		}
+	})
+
+	t.Run("restore does not create a trash", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		if err := openMover(t).Restore(root, candidate); err == nil {
+			t.Fatal("Restore found a file that was not moved")
+		}
+		uid := strconv.Itoa(os.Getuid())
+		if _, err := os.Lstat(filepath.Join(top, ".Trash-"+uid)); !os.IsNotExist(err) {
+			t.Fatalf("restore created a trash: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(top, ".Trash")); !os.IsNotExist(err) {
+			t.Fatalf("restore created a shared trash: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("candidate bytes %q, %v", got, err)
+		}
+	})
+
 	t.Run("root is the top directory", func(t *testing.T) {
 		top := mountTmpfs(t)
 		requireOtherDevice(t, data, top)

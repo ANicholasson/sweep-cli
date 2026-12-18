@@ -59,7 +59,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err := refuseMount(heldAbs, root); err != nil {
 		return err
 	}
-	trash, err := m.locate(heldAbs, root, recordAbs)
+	trash, err := m.locate(heldAbs, root, recordAbs, true)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (m Mover) Restore(root, path string) error {
 		return err
 	}
 	abs = filepath.Clean(abs)
-	trash, err := m.locate(abs, root, abs)
+	trash, err := m.locate(abs, root, abs, false)
 	if err != nil {
 		return err
 	}
