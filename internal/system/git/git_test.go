@@ -216,6 +216,54 @@ func TestAWorkTreeThatDoesNotContainThePathLeavesItUntracked(t *testing.T) {
 	}
 }
 
+func TestSameTreeFindsASubdirectoryAlias(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "app", "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Join(root, "app"), link); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	rel, inside, ok := sameTree(root, filepath.Join(link, "node_modules"))
+	if !ok || !inside || rel != "app/node_modules" {
+		t.Fatalf("rel = %q, inside = %v, ok = %v, want app/node_modules inside the work tree", rel, inside, ok)
+	}
+}
+
+func TestAnAliasOfASubdirectoryStaysTracked(t *testing.T) {
+	top := t.TempDir()
+	real := filepath.Join(top, "real")
+	modules := filepath.Join(real, "app", "node_modules", "x")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, real, "init", "-q", "-b", "main")
+	git(t, real, "add", "-f", "app")
+	git(t, real, "commit", "-q", "-m", "Track")
+	git(t, filepath.Join(real, "app"), "init", "-q", "-b", "main")
+	link := filepath.Join(top, "alias")
+	if err := os.Symlink(filepath.Join(real, "app"), link); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	got := (Local{}).State(filepath.Join(link, "node_modules"))
+	if got != safety.Tracked {
+		t.Errorf("State = %v, want Tracked", got)
+	}
+}
+
 func TestSameTreeFollowsADifferentName(t *testing.T) {
 	real := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(real, "app", "node_modules"), 0o755); err != nil {

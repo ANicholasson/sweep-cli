@@ -262,8 +262,8 @@ func relUnder(top, path string) (rel string, inside, ok bool) {
 
 // sameTree reports whether path is the work tree root or a directory inside
 // it, by the directory rather than its spelling. The relative path uses the
-// names on the way from the root to path. Reaching the top of the file
-// system without that directory means path is outside the work tree.
+// names on the way from the root to path. An alias of a subdirectory is
+// inside too, even when the work tree root is not one of its parents.
 func sameTree(root, path string) (string, bool, bool) {
 	rootInfo, err := os.Stat(root)
 	if err != nil {
@@ -281,7 +281,9 @@ func sameTree(root, path string) (string, bool, bool) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", false, true
+			// The work tree root is not a parent. A subst drive, or another
+			// alias of a subdirectory, is still that directory.
+			return aliasInside(root, path)
 		}
 		up = append(up, filepath.Base(dir))
 		dir = parent
@@ -296,6 +298,79 @@ func fromRoot(up []string) string {
 		up[i], up[j] = up[j], up[i]
 	}
 	return strings.Join(up, "/")
+}
+
+// aliasInside reports whether path is the same directory as the work tree
+// root or as a directory inside it, when the root is not a parent of path.
+// A search that cannot be finished is not an answer.
+func aliasInside(root, path string) (string, bool, bool) {
+	type ancestor struct {
+		info   os.FileInfo
+		suffix string
+	}
+	var ancs []ancestor
+	dir := path
+	var down []string
+	for {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", false, false
+		}
+		suffix := "."
+		if len(down) > 0 {
+			suffix = strings.Join(down, "/")
+		}
+		ancs = append(ancs, ancestor{info, suffix})
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		down = append([]string{filepath.Base(dir)}, down...)
+		dir = parent
+	}
+	var found string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p != root && d.IsDir() && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		for _, a := range ancs {
+			if !os.SameFile(info, a.info) {
+				continue
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			switch {
+			case rel == ".":
+				found = a.suffix
+			case a.suffix == ".":
+				found = rel
+			default:
+				found = rel + "/" + a.suffix
+			}
+			return errStop
+		}
+		return nil
+	})
+	if errors.Is(err, errStop) {
+		return found, true, true
+	}
+	if err != nil {
+		return "", false, false
+	}
+	return "", false, true
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
