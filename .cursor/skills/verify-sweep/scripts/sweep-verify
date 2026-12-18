@@ -133,6 +133,30 @@ trap_tracked() {
 	[ -n "$tracked" ] || printf 'node_modules is not tracked\n'
 }
 
+# The Answer key lists Shared cache Roots relative to the Fixture, in the
+# order a Scan prints them. A Scan of this run reports each under scratch/home.
+write_shared_caches() {
+	local run=$1 rel
+	while IFS= read -r rel; do
+		case "$rel" in
+		home | home/) die "shared cache root $rel is the home directory" ;;
+		home/*) printf '%s\n' "$run/scratch/home/${rel#home/}" ;;
+		*) die "shared cache root $rel does not start with home/" ;;
+		esac
+	done < <(
+		awk '
+			/"shared_caches"/ { inlist = 1; next }
+			inlist && /]/ { exit }
+			inlist {
+				gsub(/[",]/, "")
+				gsub(/^[[:space:]]+/, "")
+				if ($0 != "") print
+			}
+		' "$run/evidence/answer-key.json"
+	) > "$run/evidence/shared-caches.txt"
+	[ -s "$run/evidence/shared-caches.txt" ] || die "the Answer key lists no Shared cache Root"
+}
+
 cmd_launch() {
 	command -v go > /dev/null || die "go is not on the PATH"
 	local checkout run
@@ -155,6 +179,7 @@ cmd_launch() {
 	checkout_state "$checkout" > "$run/checkout-state"
 	listing "$run/fixture" > "$run/evidence/fixture-listing-built.txt"
 	cp "$run/fixture/answer-key.json" "$run/evidence/answer-key.json"
+	write_shared_caches "$run"
 	{
 		printf 'checkout: %s\n' "$(git -C "$checkout" rev-parse HEAD)"
 		printf 'checkout changes:\n'

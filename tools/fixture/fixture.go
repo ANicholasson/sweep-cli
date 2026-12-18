@@ -287,10 +287,11 @@ var untracked = []entry{
 var repositories = []string{"projects/tracked-app", "projects/work-app"}
 
 type answerKey struct {
-	Version    int         `json:"version"`
-	Root       string      `json:"root"`
-	Candidates []candidate `json:"candidates"`
-	Traps      []trap      `json:"traps"`
+	Version      int         `json:"version"`
+	Root         string      `json:"root"`
+	SharedCaches []string    `json:"shared_caches"`
+	Candidates   []candidate `json:"candidates"`
+	Traps        []trap      `json:"traps"`
 }
 
 type candidate struct {
@@ -304,8 +305,9 @@ type trap struct {
 }
 
 var key = answerKey{
-	Version: 1,
-	Root:    "projects",
+	Version:      1,
+	Root:         "projects",
+	SharedCaches: sharedCacheRoots(),
 	Candidates: []candidate{
 		{Path: "projects/web-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/stale-app/node_modules", Kind: domain.Dependencies.String()},
@@ -341,6 +343,21 @@ var key = answerKey{
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
 		{Path: "projects/work-app/lost", Reason: "Its commits exist on no branch or remote, so it is not a Candidate."},
 	},
+}
+
+// sharedCacheRoots lists the Shared cache Roots the Fixture builds, in the
+// order a Scan prints them. The paths are the Fixture's own, not the
+// Ecosystem rules, so a Scan that changes that order fails against this list.
+// A location this operating system does not have is absent from the list.
+func sharedCacheRoots() []string {
+	return []string{
+		bunCachePath(),
+		cargoRegistryPath(),
+		modelCachePath(),
+		npmCachePath(),
+		pnpmStorePath(),
+		yarnCachePath(),
+	}
 }
 
 func manifest(name string) file {

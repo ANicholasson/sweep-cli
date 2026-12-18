@@ -108,38 +108,23 @@ followed, including one earlier than the last component. `stale_days` is a whole
 days and replaces the 30-day threshold, and zero means a Candidate is
 Stale when its Last used is before now. `shared_caches` is the
 shared-caches setting. It is on when the key is absent. On, a Scan adds
-each known Shared cache, starting with the npm cache, as a Root inside
+each known Shared cache as a Root inside
 the home directory and lists it in its own group. A Shared cache is one
 Candidate, unless its Rule splits it: then each entry directly inside it
 is a Candidate and the cache directory is not, and nothing inside an
-entry is a Candidate either. The npm cache is one Candidate. The pnpm
-store is one Candidate of the pnpm Ecosystem, at `.local/share/pnpm/store`
-inside the home directory on Linux, `Library/pnpm/store` on macOS, and
-`AppData/Local/pnpm/store` on Windows. sweep does not read a configured
-store path. The yarn cache is one Candidate of the yarn Ecosystem, at
-`.cache/yarn` inside the home directory on Linux, `Library/Caches/Yarn`
-on macOS, and `AppData/Local/Yarn/Cache` on Windows. sweep does not read
-`YARN_CACHE_FOLDER`, a `cache-folder` setting, or `XDG_CACHE_HOME`. A
-cache at `.yarn/berry/cache` inside the home directory is not a
-Candidate. A project cache is `.yarn/cache` beside `package.json`, and
-the rest of `.yarn` is left in place. A `.yarn/cache` with no
-`package.json` beside `.yarn` is not a Candidate. The bun cache is one
-Candidate of the bun Ecosystem, at `.bun/install/cache` inside the home
-directory on Linux, macOS, and Windows. sweep does not read
-`BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`, a bunfig `[install.cache]`
-directory, or `XDG_CACHE_HOME`. A `.bun/install/cache` outside the home
-directory is not a Candidate. The cargo registry is one
-Candidate of the Cargo Ecosystem, at `.cargo/registry` inside the home
-directory on Linux, macOS, and Windows. sweep does not read
-`CARGO_HOME` or a registry path in Cargo config. The Candidate is
-the `registry` directory. `.cargo` itself, `.cargo/bin`, `.cargo/git`
-and `config.toml` are left in place. A `.cargo/registry` outside the
-home directory is not a Candidate. `target` beside `Cargo.toml` is
-unchanged. The Hugging Face hub
-at `.cache/huggingface/hub` inside the home directory is split, so each
-directory named `models--*` directly inside it is a Candidate of Kind
-Models. Any other entry there is not, and the hub
-directory is not. Off, a Scan looks only
+entry is a Candidate either. The Ecosystems are:
+
+| Ecosystem | In a Project | Shared cache |
+| --- | --- | --- |
+| bun | | `.bun/install/cache` on Linux, macOS and Windows. sweep does not read `BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`, a bunfig `[install.cache]` directory or `XDG_CACHE_HOME`. The same path outside the home directory is not a Candidate. |
+| Cargo | `target` beside `Cargo.toml` | `.cargo/registry` on Linux, macOS and Windows. sweep does not read `CARGO_HOME` or a registry path in Cargo config. The Candidate is `registry`. `.cargo`, `.cargo/bin`, `.cargo/git` and `config.toml` are left in place. The same path outside the home directory is not a Candidate. |
+| Git | a linked worktree | |
+| Hugging Face | | `.cache/huggingface/hub` inside the home directory, split, so each directory named `models--*` directly inside it is a Candidate of Kind Models. Any other entry is not, and the hub directory is not. |
+| Node | `node_modules` beside `package.json` | `.npm/_cacache` on Linux and macOS, and `AppData/Local/npm-cache/_cacache` on Windows. |
+| pnpm | | `.local/share/pnpm/store` on Linux, `Library/pnpm/store` on macOS, and `AppData/Local/pnpm/store` on Windows. sweep does not read a configured store path. A directory that only looks like the store is not a Candidate. |
+| yarn | `.yarn/cache` beside `package.json`. The rest of `.yarn` is left in place. A `.yarn/cache` with no `package.json` beside `.yarn` is not a Candidate. | `.cache/yarn` on Linux, `Library/Caches/Yarn` on macOS, and `AppData/Local/Yarn/Cache` on Windows. sweep does not read `YARN_CACHE_FOLDER`, a `cache-folder` setting or `XDG_CACHE_HOME`. `.yarn/berry/cache` inside the home directory is not a Candidate. |
+
+Off, a Scan looks only
 beneath the Roots the user gave. `--no-shared-caches` turns it off for
 one run. A malformed file is an error that
 names the file. An unknown key or a bad value is an error that names the
