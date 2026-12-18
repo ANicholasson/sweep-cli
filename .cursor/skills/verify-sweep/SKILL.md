@@ -59,6 +59,7 @@ Expected values come from sources independent of sweep, never from sweep's own o
 | --- | --- |
 | A Size | `"$H" du "$RUN" <path>`: bytes from `du -s` in 512-byte blocks, as the end-to-end test measures it |
 | Which Candidates must be listed, with their Kind | `$RUN/evidence/answer-key.json` |
+| The Shared cache Roots, in the order a Scan prints them | `$RUN/evidence/shared-caches.txt`, one absolute path per line, written at launch from the Answer key's `shared_caches` |
 | What git tracks | `git -C "$RUN/fixture/projects/tracked-app" --no-optional-locks ls-files` (a plain `git status` there rewrites `.git/index`, which changes the Fixture and fails the doctor) |
 | What a run changed | the step's `fixture-changes.txt`, written by the helper from listings before and after |
 
@@ -71,7 +72,8 @@ Pick recipes from [`features/README.md`](features/README.md). When a change touc
 Everything lands in `$RUN/evidence/`:
 
 - `build.txt`: the commit, the uncommitted changes, `sweep --version`, and the `vcs.*` stamps from `go version -m`.
-- `answer-key.json` and `fixture-listing-built.txt`: the Fixture as built.
+- `answer-key.json` and `fixture-listing-built.txt`: the Fixture as built. `answer-key.json` includes `shared_caches`, the Shared cache Roots in the order a Scan prints them.
+- `shared-caches.txt`: those Roots as a Scan of this run reports them, under `$RUN/scratch/home`, one per line.
 - `<feature-id>/<step>/`: `command.txt` (working directory and exact argv), `stdout`, `stderr`, `status`, and `fixture-changes.txt`, which is empty when the Fixture did not change.
 - `du.txt`: every `du` measurement, one `<bytes> <path>` per line.
 

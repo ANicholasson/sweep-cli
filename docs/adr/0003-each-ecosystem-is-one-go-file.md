@@ -43,7 +43,8 @@ We chose Go files because they keep each Ecosystem to one new file with less tha
 
 ## Consequences
 
-- Adding an Ecosystem adds one file in `internal/domain/ecosystems` and edits none. Issue #11 adds Cargo again as the first test of that claim.
+- An Ecosystem is one file in `internal/domain/ecosystems`, and that file edits no other Ecosystem's file. Issue #11 adds Cargo again as the first test of that claim.
+- An Ecosystem change is expected to touch four places: the new file in `internal/domain/ecosystems`, the Fixture entry in `tools/fixture/fixture.go` (the tree and its Candidates in the Answer key), one new test file, and one row of the Ecosystem table in `README.md`. It does not edit a verification recipe. A recipe reads the Candidates and the Shared cache Roots from the Answer key. The helper's launch step writes those Roots into the run's evidence.
 - Go is the configuration language. A contributor writes Go to add an Ecosystem, and only a new build changes a Rule, so a user cannot add a Rule without building sweep.
 - The compiler holds only part of the model. An empty Reason, the zero Kind, a missing Where, a location outside the home directory, and every break across Ecosystems all compile, and only `Validate` refuses them. It runs in the gate and not at start-up, so a binary built without the gate could carry a bad Rule.
 - The registry is a package-level slice that each `init` appends to. Only package initialisation writes it, and `All` returns a copy.

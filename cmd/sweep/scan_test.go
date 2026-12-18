@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -1455,37 +1454,16 @@ func nodeCachePath() string {
 	return ""
 }
 
-// sharedCacheRoots is taken from the Answer key. A Candidate outside the
-// Fixture's Root is a Shared cache Root. Several Candidates in one
-// directory name that directory, and the cache itself is not a Candidate.
+// sharedCacheRoots is the Answer key's Shared cache Roots, in the order a
+// Scan prints them.
 func sharedCacheRoots(t *testing.T, dir string, key answerKey) []string {
 	t.Helper()
-	var outside []string
-	for _, c := range key.Candidates {
-		if c.Path == key.Root || strings.HasPrefix(c.Path, key.Root+"/") {
-			continue
-		}
-		outside = append(outside, c.Path)
-	}
-	siblings := map[string]int{}
-	for _, p := range outside {
-		siblings[path.Dir(p)]++
-	}
-	var roots []string
-	seen := map[string]bool{}
-	for _, p := range outside {
-		rel := p
-		if siblings[path.Dir(p)] > 1 {
-			rel = path.Dir(p)
-		}
-		if seen[rel] {
-			continue
-		}
-		seen[rel] = true
-		roots = append(roots, filepath.Join(dir, filepath.FromSlash(rel)))
-	}
-	if len(roots) == 0 {
+	if len(key.SharedCaches) == 0 {
 		t.Fatal("the Answer key has no Shared cache")
+	}
+	roots := make([]string, len(key.SharedCaches))
+	for i, rel := range key.SharedCaches {
+		roots[i] = filepath.Join(dir, filepath.FromSlash(rel))
 	}
 	return roots
 }

@@ -72,6 +72,24 @@ func matchesAnswerKey(t *testing.T, dir string) {
 	if len(key.Candidates) == 0 {
 		t.Error("the answer key lists no Candidate")
 	}
+	var wantCaches []string
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			wantCaches = append(wantCaches, "home/"+sharedLocation(w))
+		}
+	}
+	if !slices.Equal(key.SharedCaches, wantCaches) {
+		t.Errorf("shared_caches = %v, want the Shared cache Roots in the order a Scan prints them, %v", key.SharedCaches, wantCaches)
+	}
+	for _, p := range key.SharedCaches {
+		if !isDir(dir, p) {
+			t.Errorf("Shared cache Root %s is not a directory in the Fixture", p)
+		}
+	}
 	for _, c := range key.Candidates {
 		if !isDir(dir, c.Path) {
 			t.Errorf("Candidate %s is not a directory in the Fixture", c.Path)

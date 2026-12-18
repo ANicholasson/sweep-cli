@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
+	"github.com/ANicholasson/sweep-cli/internal/domain/ecosystems"
 )
 
 // entry is one file in the Fixture. Its path is slash-separated and relative
@@ -287,10 +288,11 @@ var untracked = []entry{
 var repositories = []string{"projects/tracked-app", "projects/work-app"}
 
 type answerKey struct {
-	Version    int         `json:"version"`
-	Root       string      `json:"root"`
-	Candidates []candidate `json:"candidates"`
-	Traps      []trap      `json:"traps"`
+	Version      int         `json:"version"`
+	Root         string      `json:"root"`
+	SharedCaches []string    `json:"shared_caches"`
+	Candidates   []candidate `json:"candidates"`
+	Traps        []trap      `json:"traps"`
 }
 
 type candidate struct {
@@ -304,8 +306,9 @@ type trap struct {
 }
 
 var key = answerKey{
-	Version: 1,
-	Root:    "projects",
+	Version:      1,
+	Root:         "projects",
+	SharedCaches: sharedCacheRoots(),
 	Candidates: []candidate{
 		{Path: "projects/web-app/node_modules", Kind: domain.Dependencies.String()},
 		{Path: "projects/stale-app/node_modules", Kind: domain.Dependencies.String()},
@@ -341,6 +344,34 @@ var key = answerKey{
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
 		{Path: "projects/work-app/lost", Reason: "Its commits exist on no branch or remote, so it is not a Candidate."},
 	},
+}
+
+// sharedCacheRoots lists the Shared cache Roots the Fixture builds, in the
+// order a Scan prints them. That order is the order ecosystems.All reports
+// each InSharedCache Rule.
+func sharedCacheRoots() []string {
+	var roots []string
+	for _, e := range ecosystems.All() {
+		for _, r := range e.Rules {
+			w, ok := r.Where.(domain.InSharedCache)
+			if !ok {
+				continue
+			}
+			roots = append(roots, "home/"+cacheLocation(w))
+		}
+	}
+	return roots
+}
+
+func cacheLocation(w domain.InSharedCache) string {
+	switch runtime.GOOS {
+	case "windows":
+		return w.Windows
+	case "darwin":
+		return w.MacOS
+	default:
+		return w.Linux
+	}
 }
 
 func manifest(name string) file {
