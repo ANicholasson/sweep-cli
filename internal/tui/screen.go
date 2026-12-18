@@ -6,6 +6,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/text/width"
 
@@ -460,9 +461,10 @@ func (s Screen) outcomeBody() []drawn {
 	return lines
 }
 
-// reportColumns is where the path cell starts in one Clean report table.
-// The header and every row of that table share those columns, so a path
-// that contains two spaces stays one path.
+// reportColumns is where the path cell starts in one Clean report table,
+// counted in runes. The tab writer aligns a column by rune count, so the
+// header and every row share those rune positions. A path that contains
+// two spaces or a multibyte character stays one path.
 type reportColumns struct {
 	pathAt int
 	errAt  int
@@ -483,11 +485,15 @@ func measureHeader(line string) (reportColumns, bool) {
 	}
 }
 
+// wordAt is the rune index where word starts, or -1. The words of a header
+// are ASCII, and the spaces between columns are one rune each.
 func wordAt(line, word string) int {
+	runes := 0
 	i := 0
 	for i < len(line) {
 		for i < len(line) && line[i] == ' ' {
 			i++
+			runes++
 		}
 		if i >= len(line) {
 			return -1
@@ -497,27 +503,51 @@ func wordAt(line, word string) int {
 			j++
 		}
 		if line[i:j] == word {
-			return i
+			return runes
 		}
+		runes += utf8.RuneCountInString(line[i:j])
 		i = j
 	}
 	return -1
 }
 
 func (c reportColumns) path(line string) (string, bool) {
-	if !c.on || line == "" || line == "Nothing." || c.pathAt < 0 || c.pathAt >= len(line) {
+	if !c.on || line == "" || line == "Nothing." || c.pathAt < 0 {
 		return "", false
 	}
 	if strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
 		return "", false
 	}
-	if c.errAt < 0 || c.errAt > len(line) {
-		return line[c.pathAt:], true
-	}
-	if c.errAt <= c.pathAt {
+	start, ok := runeToByte(line, c.pathAt)
+	if !ok || start >= len(line) {
 		return "", false
 	}
-	return strings.TrimRight(line[c.pathAt:c.errAt], " "), true
+	if c.errAt < 0 {
+		return line[start:], true
+	}
+	end, ok := runeToByte(line, c.errAt)
+	if !ok || end <= start {
+		return "", false
+	}
+	return strings.TrimRight(line[start:end], " "), true
+}
+
+// runeToByte is the byte index of rune n in s. n equal to the number of
+// runes is the end of s.
+func runeToByte(s string, n int) (int, bool) {
+	if n < 0 {
+		return 0, false
+	}
+	i := 0
+	for i < len(s) {
+		if n == 0 {
+			return i, true
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		n--
+	}
+	return len(s), n == 0
 }
 
 func (s Screen) outcomeFoot() []drawn {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
@@ -725,6 +726,34 @@ func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
 	failed := lineContaining(t, page, "stuck")
 	if !strings.Contains(failed, "2.0 KiB") || strings.Contains(failed, gap) {
 		t.Fatalf("the failure lost its Size or its path end:\n%s", failed)
+	}
+}
+
+func TestAMultibyteFailedPathStaysWhole(t *testing.T) {
+	const width = 80
+	gap := strings.Repeat("甲", 40)
+	failPath := "/work/" + gap + "末"
+	var buf bytes.Buffer
+	if err := report.Clean(&buf, clean.Result{
+		Failed: []clean.Failure{{
+			Item: clean.Item{Path: failPath, Size: 2048},
+			Err:  errors.New("the trash refused it"),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
+	screen.ShowOutcome(buf.String())
+	page := screen.Page(width, 24)
+	assertColumns(t, page, width)
+	for _, line := range strings.Split(page, "\n") {
+		if !utf8.ValidString(line) {
+			t.Fatalf("a cut split a rune: %q", line)
+		}
+	}
+	row := lineContaining(t, page, "末")
+	if !strings.Contains(row, "2.0 KiB") || strings.Contains(row, gap) {
+		t.Fatalf("the failure lost its Size or its path end:\n%s", row)
 	}
 }
 
