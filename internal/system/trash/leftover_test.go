@@ -493,6 +493,111 @@ func TestANestedLeftoverInsideAnAsideIsRestored(t *testing.T) {
 	}
 }
 
+func TestACarriedAsideStaysWhenTheOriginalPathWasRecreated(t *testing.T) {
+	root := t.TempDir()
+	vendor := filepath.Join(root, "vendor")
+	modules := filepath.Join(vendor, "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nestedHeld, err := (Mover{}).RenameAside(root, modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(root, vendor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nested domain.Leftover
+	for _, item := range left {
+		if item.Path == modules {
+			nested = item
+		}
+	}
+	if nested.Path == "" {
+		t.Fatalf("the nested record was not found: %+v", left)
+	}
+	result, err := (Mover{}).PutBack(root, nested)
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(held, "node_modules", "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the carried tree is %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(held, filepath.Base(nestedHeld))); !os.IsNotExist(err) {
+		t.Fatalf("the carried aside is still beside the record: %v", err)
+	}
+	got, err = os.ReadFile(filepath.Join(modules, "new.txt"))
+	if err != nil || string(got) != "new\n" {
+		t.Fatalf("the recreated path is %q, %v", got, err)
+	}
+}
+
+func TestARestoredNestedTreeIsNotCleared(t *testing.T) {
+	root := t.TempDir()
+	vendor := filepath.Join(root, "vendor")
+	modules := filepath.Join(vendor, "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nestedHeld, err := (Mover{}).RenameAside(root, modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(root, vendor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(held, filepath.Base(nestedHeld)), filepath.Join(held, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent, nested domain.Leftover
+	for _, item := range left {
+		switch item.Path {
+		case vendor:
+			parent = item
+		case modules:
+			nested = item
+		}
+	}
+	if parent.Path == "" || nested.Path == "" {
+		t.Fatalf("records %+v", left)
+	}
+	result, err := (Mover{}).PutBack(root, parent)
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("parent result %v, %v", result, err)
+	}
+	result, err = (Mover{}).PutBack(root, nested)
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("nested result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(modules, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the nested tree is %q, %v", got, err)
+	}
+}
+
 func TestAGoneNestedAsideClearsTheRecord(t *testing.T) {
 	root := t.TempDir()
 	vendor := filepath.Join(root, "vendor")

@@ -82,11 +82,14 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	case asideErr != nil:
 		// A nested Candidate renamed beside itself can be carried into a
 		// parent aside, so the recorded aside path is missing. Put that
-		// tree back beside the record. A Candidate that is its own Root
-		// has the aside inside it, so the names go back into that Root.
-		// An aside that never happened, or a Candidate that is already
-		// back or gone, drops the record.
-		if pathInfo == nil && carriedAside(dir) {
+		// tree back beside the record when it is still there. A Candidate
+		// that is its own Root has the aside inside it, so the names go
+		// back into that Root. A tree this Clean has already put back is
+		// reported restored, so the Clean does not remove it. An aside
+		// that never happened, or a Candidate that is already back in its
+		// own parent, drops the record.
+		home := filepath.Dir(dir)
+		if carriedAside(dir) && home != filepath.Dir(path) {
 			restored, keep, err := restoreCarried(rootAbs, dir, path, aside)
 			if err != nil {
 				return 0, err
@@ -94,7 +97,7 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 			if keep {
 				return clean.PutLeft, nil
 			}
-			if restored {
+			if restored || pathInfo != nil || nameExists(filepath.Join(home, filepath.Base(path))) {
 				if err := dropRecord(rootAbs, dir, path); err != nil {
 					return 0, err
 				}
@@ -290,6 +293,11 @@ func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool)
 		}
 	}
 	return nil
+}
+
+func nameExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // carriedAside reports whether dir, the record directory, sits inside a
