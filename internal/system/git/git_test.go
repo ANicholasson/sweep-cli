@@ -120,6 +120,187 @@ func TestANestedRepositoryKeepsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestAnOuterRepositoryKeepsTheDirectory(t *testing.T) {
+	top := t.TempDir()
+	tracked := filepath.Join(top, "outer", "app", "node_modules", "x")
+	loose := filepath.Join(top, "outer", "loose", "node_modules")
+	if err := os.MkdirAll(tracked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(loose, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, "outer", "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(tracked, "a.js")
+	if err := os.WriteFile(kept, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(top, "outer")
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "-f", "app")
+	git(t, outer, "commit", "-q", "-m", "Track")
+	git(t, outer, "read-tree", "HEAD")
+	if err := os.WriteFile(filepath.Join(loose, "b.js"), []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(outer, "app")
+	git(t, app, "init", "-q", "-b", "main")
+	git(t, filepath.Join(outer, "loose"), "init", "-q", "-b", "main")
+	before := stamp(t, outer)
+
+	modules := filepath.Join(app, "node_modules")
+	if got := (Local{}).State(modules); got != safety.Tracked {
+		t.Errorf("State of the tracked directory = %v, want Tracked", got)
+	}
+	if got := (Local{}).State(kept); got != safety.Tracked {
+		t.Errorf("State of the tracked file = %v, want Tracked", got)
+	}
+	if got := (Local{}).State(loose); got != safety.Untracked {
+		t.Errorf("State of the untracked directory = %v, want Untracked", got)
+	}
+	if diff := mutation(before, stamp(t, outer)); diff != "" {
+		t.Errorf("the outer repository changed:\n%s", diff)
+	}
+}
+
+func TestASkippedRepositoryStaysUnknownWhenAnOuterOneTracksThePath(t *testing.T) {
+	top := t.TempDir()
+	modules := filepath.Join(top, "outer", "app", "node_modules")
+	if err := os.MkdirAll(filepath.Join(modules, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "x", "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(top, "outer")
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "-f", "app")
+	git(t, outer, "commit", "-q", "-m", "Track")
+	app := filepath.Join(outer, "app")
+	git(t, app, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(app, ".git", "HEAD"), []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, outer)
+
+	if got := (Local{}).State(modules); got != safety.Unknown {
+		t.Errorf("State = %v, want Unknown", got)
+	}
+	if diff := mutation(before, stamp(t, outer)); diff != "" {
+		t.Errorf("the outer repository changed:\n%s", diff)
+	}
+}
+
+func TestAFailedGitQuestionIsUnknown(t *testing.T) {
+	stub := gitStub(t)
+	top := t.TempDir()
+	modules := filepath.Join(top, "repo", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(top, "beside", "node_modules")
+	if err := os.MkdirAll(beside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(top, "repo")
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "--", "node_modules/a.js")
+	git(t, repo, "commit", "-q", "-m", "Track")
+	local := Local{Bin: stub}
+
+	t.Run("rev-parse fails", func(t *testing.T) {
+		t.Setenv("SWEEP_FAIL_ARG", "rev-parse")
+		if got := local.State(modules); got != safety.Unknown {
+			t.Errorf("State = %v, want Unknown", got)
+		}
+		if got := local.State(beside); got != safety.Outside {
+			t.Errorf("State outside a work tree = %v, want Outside", got)
+		}
+	})
+
+	t.Run("an outer listing fails", func(t *testing.T) {
+		nested := filepath.Join(top, "outer", "app", "node_modules", "x")
+		if err := os.MkdirAll(nested, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "a.js"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		outer := filepath.Join(top, "outer")
+		git(t, outer, "init", "-q", "-b", "main")
+		git(t, outer, "add", "-f", "app")
+		git(t, outer, "commit", "-q", "-m", "Track")
+		git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
+		t.Setenv("SWEEP_FAIL_ARG", ":(literal)")
+		got := local.State(filepath.Join(outer, "app", "node_modules"))
+		if got != safety.Unknown {
+			t.Errorf("State = %v, want Unknown", got)
+		}
+	})
+}
+
+func gitStub(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "stub.go")
+	body := `package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	fail := os.Getenv("SWEEP_FAIL_ARG")
+	for _, arg := range os.Args[1:] {
+		if fail != "" && strings.HasPrefix(arg, fail) {
+			os.Stderr.WriteString("fail\n")
+			os.Exit(1)
+		}
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		os.Stderr.WriteString(err.Error())
+		os.Exit(1)
+	}
+	cmd := exec.Command(git, os.Args[1:]...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
+	err = cmd.Run()
+	if err == nil {
+		return
+	}
+	if exit, ok := err.(*exec.ExitError); ok {
+		os.Exit(exit.ExitCode())
+	}
+	os.Exit(1)
+}
+`
+	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module stub\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "stub")
+	if runtime.GOOS == "windows" {
+		out += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-o", out, ".")
+	cmd.Dir = dir
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build stub: %v\n%s", err, combined)
+	}
+	return out
+}
+
 func TestASymlinkAncestorUsesTheGitAboveTheRealPath(t *testing.T) {
 	top := t.TempDir()
 	real := filepath.Join(top, "real")
