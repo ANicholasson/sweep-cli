@@ -208,12 +208,50 @@ func TestDirPrefixesStopAtASymlink(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	if got := dirPrefixes(root, "link/a.js"); len(got) != 0 {
+	got, err := dirPrefixes(root, "link/a.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
 		t.Fatalf("prefixes through a symlink = %d, want none", len(got))
 	}
-	got := dirPrefixes(root, "app/a.js")
+	got, err = dirPrefixes(root, "app/a.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 1 || got[0].rel != "app" {
 		t.Fatalf("prefixes = %q, want app", relsOf(got))
+	}
+}
+
+func TestAnUnreadableTrackedPathIsNotAnAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	root := t.TempDir()
+	hidden := filepath.Join(root, "hidden", "node_modules")
+	if err := os.MkdirAll(hidden, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	visible := filepath.Join(root, "visible")
+	if err := os.MkdirAll(visible, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "init", "-q", "-b", "main")
+	git(t, root, "add", "--", "hidden/node_modules/a.js")
+	git(t, root, "commit", "-q", "-m", "Track")
+	sealed := filepath.Dir(hidden)
+	if err := os.Chmod(sealed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sealed, 0o755) })
+
+	_, _, ok := (Local{}).indexNames(root, visible, nil)
+	if ok {
+		t.Fatal("an unreadable tracked path was an answer")
 	}
 }
 
