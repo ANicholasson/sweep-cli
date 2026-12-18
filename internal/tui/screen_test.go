@@ -1,6 +1,7 @@
 package tui_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -9,8 +10,10 @@ import (
 	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
+	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+	"github.com/ANicholasson/sweep-cli/internal/report"
 	"github.com/ANicholasson/sweep-cli/internal/tui"
 )
 
@@ -695,25 +698,32 @@ func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
 
 func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
 	const width = 80
-	stem := strings.Repeat("nested/", 12)
-	skipPath := "/work/" + stem + "kept"
-	failPath := "/work/" + stem + "stuck"
-	report := "" +
-		"Moved to trash\nNothing.\n\n" +
-		"Skipped\nRULE  SIZE  PATH\n" +
-		"Fingerprint rule  1.0 KiB  " + skipPath + "\n\n" +
-		"Failed\nSIZE  PATH  ERROR\n" +
-		"2.0 KiB  " + failPath + "  the trash refused it because the name was far too long to fit\n"
+	gap := strings.Repeat("a  ", 40)
+	skipPath := "/work/" + gap + "kept"
+	failPath := "/work/" + gap + "stuck"
+	var buf bytes.Buffer
+	if err := report.Clean(&buf, clean.Result{
+		Skipped: []clean.Skip{{
+			Item: clean.Item{Path: skipPath, Size: 1024},
+			Rule: clean.Fingerprint,
+		}},
+		Failed: []clean.Failure{{
+			Item: clean.Item{Path: failPath, Size: 2048},
+			Err:  errors.New("the trash refused it"),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
-	screen.ShowOutcome(report)
+	screen.ShowOutcome(buf.String())
 	page := screen.Page(width, 24)
 	assertColumns(t, page, width)
 	skip := lineContaining(t, page, "kept")
-	if !strings.Contains(skip, "Fingerprint rule") || !strings.Contains(skip, "1.0 KiB") || strings.Contains(skip, stem) {
+	if !strings.Contains(skip, "Fingerprint rule") || !strings.Contains(skip, "1.0 KiB") || strings.Contains(skip, gap) {
 		t.Fatalf("the Skip lost its rule, its Size, or its path end:\n%s", skip)
 	}
 	failed := lineContaining(t, page, "stuck")
-	if !strings.Contains(failed, "2.0 KiB") || strings.Contains(failed, stem) {
+	if !strings.Contains(failed, "2.0 KiB") || strings.Contains(failed, gap) {
 		t.Fatalf("the failure lost its Size or its path end:\n%s", failed)
 	}
 }

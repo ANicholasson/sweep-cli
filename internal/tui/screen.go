@@ -438,28 +438,20 @@ func (s Screen) outcomeBody() []drawn {
 		return []drawn{{text: "Nothing."}}
 	}
 	var lines []drawn
-	section := ""
+	var table reportColumns
 	for _, line := range strings.Split(text, "\n") {
 		switch line {
-		case "Moved to trash", "Deleted":
-			section = "items"
-			lines = append(lines, drawn{text: line})
-			continue
-		case "Skipped":
-			section = "skipped"
-			lines = append(lines, drawn{text: line})
-			continue
-		case "Failed":
-			section = "failed"
+		case "Moved to trash", "Deleted", "Skipped", "Failed", "":
+			table = reportColumns{}
 			lines = append(lines, drawn{text: line})
 			continue
 		}
-		if kind := outcomeHeader(line); kind != "" {
-			section = kind
+		if cols, ok := measureHeader(line); ok {
+			table = cols
 			lines = append(lines, drawn{text: line})
 			continue
 		}
-		if path, ok := outcomePath(section, line); ok {
+		if path, ok := table.path(line); ok {
 			lines = append(lines, drawn{text: line, tail: path})
 			continue
 		}
@@ -468,55 +460,64 @@ func (s Screen) outcomeBody() []drawn {
 	return lines
 }
 
-// outcomeHeader reports which table a header line opens. The Clean report
-// pads columns with spaces, so the words are enough.
-func outcomeHeader(line string) string {
-	switch strings.Join(strings.Fields(line), " ") {
-	case "SIZE PATH":
-		return "items"
-	case "RULE SIZE PATH":
-		return "skipped"
-	case "SIZE PATH ERROR":
-		return "failed"
+// reportColumns is where the path cell starts in one Clean report table.
+// The header and every row of that table share those columns, so a path
+// that contains two spaces stays one path.
+type reportColumns struct {
+	pathAt int
+	errAt  int
+	on     bool
+}
+
+func measureHeader(line string) (reportColumns, bool) {
+	pathAt := wordAt(line, "PATH")
+	if pathAt < 0 {
+		return reportColumns{}, false
+	}
+	words := strings.Join(strings.Fields(line), " ")
+	switch words {
+	case "SIZE PATH", "RULE SIZE PATH", "SIZE PATH ERROR":
+		return reportColumns{pathAt: pathAt, errAt: wordAt(line, "ERROR"), on: true}, true
 	default:
-		return ""
+		return reportColumns{}, false
 	}
 }
 
-// outcomePath is the path cell of one Clean report row. A Failed row has
-// the error after the path. The other rows end with the path.
-func outcomePath(section, line string) (string, bool) {
-	if line == "" || line == "Nothing." || strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
-		return "", false
+func wordAt(line, word string) int {
+	i := 0
+	for i < len(line) {
+		for i < len(line) && line[i] == ' ' {
+			i++
+		}
+		if i >= len(line) {
+			return -1
+		}
+		j := i
+		for j < len(line) && line[j] != ' ' {
+			j++
+		}
+		if line[i:j] == word {
+			return i
+		}
+		i = j
 	}
-	switch section {
-	case "items":
-		_, path := splitColumns(line)
-		return path, path != ""
-	case "skipped":
-		_, rest := splitColumns(line)
-		_, path := splitColumns(rest)
-		return path, path != ""
-	case "failed":
-		_, rest := splitColumns(line)
-		path, _ := splitColumns(rest)
-		return path, path != ""
-	default:
-		return "", false
-	}
+	return -1
 }
 
-// splitColumns splits a report row at the first run of padding spaces.
-func splitColumns(s string) (left, right string) {
-	i := strings.Index(s, "  ")
-	if i < 0 {
-		return s, ""
+func (c reportColumns) path(line string) (string, bool) {
+	if !c.on || line == "" || line == "Nothing." || c.pathAt < 0 || c.pathAt >= len(line) {
+		return "", false
 	}
-	j := i
-	for j < len(s) && s[j] == ' ' {
-		j++
+	if strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
+		return "", false
 	}
-	return s[:i], s[j:]
+	if c.errAt < 0 || c.errAt > len(line) {
+		return line[c.pathAt:], true
+	}
+	if c.errAt <= c.pathAt {
+		return "", false
+	}
+	return strings.TrimRight(line[c.pathAt:c.errAt], " "), true
 }
 
 func (s Screen) outcomeFoot() []drawn {
