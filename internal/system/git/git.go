@@ -364,20 +364,15 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 		if p != root && d.IsDir() && d.Name() == ".git" {
 			return fs.SkipDir
 		}
-		// A symlink is a file git can track. It is not another name of the
-		// directory it points at. A broken symlink is not that directory
-		// either, and it does not stop the search.
-		if d.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		info, err := d.Info()
+		// A symlink is a file git can track, even when it points at a
+		// directory, so it is not another name of that directory. A
+		// broken symlink is not that directory either. A Windows junction
+		// is another name, the way a bind mount is.
+		info, ok, err := followedDir(p, d)
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if !ok {
 			return nil
 		}
 		for _, a := range ancs {
@@ -409,6 +404,43 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 		return nil, false, true
 	}
 	return found, true, true
+}
+
+// followedDir is the directory p names. A symlink is not one, including a
+// broken symlink and a symlink whose target is a directory. A Windows
+// junction is the directory it reaches. Anything else that is not a
+// directory is not one, and that is not a failed search.
+func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
+	if d.Type()&fs.ModeSymlink != 0 {
+		return nil, false, nil
+	}
+	info, err := d.Info()
+	if err != nil {
+		return nil, false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, false, nil
+	}
+	if info.IsDir() {
+		return info, true, nil
+	}
+	if info.Mode()&fs.ModeIrregular == 0 {
+		return nil, false, nil
+	}
+	target, err := os.Readlink(p)
+	if err != nil {
+		return nil, false, nil
+	}
+	target = strings.TrimPrefix(target, `\??\`)
+	target = strings.TrimPrefix(target, `\\?\`)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(p), target)
+	}
+	followed, err := os.Stat(target)
+	if err != nil || !followed.IsDir() {
+		return nil, false, nil
+	}
+	return followed, true, nil
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
