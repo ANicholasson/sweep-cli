@@ -1,6 +1,6 @@
 # Delete on request
 
-`sweep clean --plan <file> --delete` removes exactly the Candidates in that Plan permanently. The output says the removal is permanent before anything is removed. Delete uses the same rename and the same three Safety rules as Trash. A Git or Root failure is a Skip, and nothing inside it is touched. A Fingerprint mismatch moves the Candidate back, and nothing inside it is removed. The summary lists what was deleted and calls that space reclaimed. Deleted Candidates are gone from the tree and are not in the trash. No configuration key can make Delete the default. `--delete` on a dry run is a usage error.
+`sweep clean --plan <file> --delete` removes exactly the Candidates in that Plan permanently. The output says the removal is permanent before anything is removed. Delete uses the same Withheld check, the same rename and the same three Safety rules as Trash. A Git or Root failure is a Skip, and nothing inside it is touched. A Fingerprint mismatch moves the Candidate back, and nothing inside it is removed. The summary lists what was deleted and calls that space reclaimed. Deleted Candidates are gone from the tree and are not in the trash. No configuration key can make Delete the default. `--delete` on a dry run is a usage error.
 
 ## Sub-features
 

@@ -15,8 +15,9 @@ import (
 // "Moved to trash" and says that space was moved to the trash, never
 // reclaimed. A Delete lists each removed Candidate under "Deleted" and
 // says that space was reclaimed. Each Skip is under "Skipped" with the
-// Safety rule that kept it, and each Candidate that could not be moved
-// or deleted is under "Failed". A control character in a path or an
+// Safety rule that kept it. Each Withheld Candidate is under "Withheld"
+// with the Ignore path that kept it. Each Candidate that could not be
+// moved or deleted is under "Failed". A control character in a path or an
 // error is written as a visible escape.
 func Clean(w io.Writer, result clean.Result) error {
 	var out bytes.Buffer
@@ -28,9 +29,11 @@ func Clean(w io.Writer, result clean.Result) error {
 		return visible.Text(item.Path)
 	})
 	writeSkipped(&out, result.Skipped)
+	writeWithheld(&out, result.Withheld)
 	writeFailed(&out, result.Failed)
 	fmt.Fprintf(&out, line, amount(items))
 	fmt.Fprintf(&out, "Skipped %s\n", amount(sizesOfSkips(result.Skipped)))
+	fmt.Fprintf(&out, "Withheld %s\n", amount(sizesOfWithheld(result.Withheld)))
 	fmt.Fprintf(&out, "Failed %s\n", amount(sizesOfFails(result.Failed)))
 	_, err := w.Write(out.Bytes())
 	return err
@@ -61,6 +64,21 @@ func writeSkipped(out *bytes.Buffer, skips []clean.Skip) {
 	_, _ = fmt.Fprintln(columns, "RULE\tSIZE\tPATH")
 	for _, skip := range skips {
 		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", skip.Rule, human(skip.Size), visible.Text(skip.Path))
+	}
+	_ = columns.Flush()
+	out.WriteString("\n")
+}
+
+func writeWithheld(out *bytes.Buffer, held []clean.Withheld) {
+	out.WriteString("Withheld\n")
+	if len(held) == 0 {
+		out.WriteString("Nothing.\n\n")
+		return
+	}
+	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(columns, "SIZE\tPATH\tIGNORE")
+	for _, item := range held {
+		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", human(item.Size), visible.Text(item.Path), visible.Text(item.Ignore))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")
@@ -103,6 +121,14 @@ func sizesOfSkips(skips []clean.Skip) []clean.Item {
 	out := make([]clean.Item, len(skips))
 	for i, skip := range skips {
 		out[i] = skip.Item
+	}
+	return out
+}
+
+func sizesOfWithheld(held []clean.Withheld) []clean.Item {
+	out := make([]clean.Item, len(held))
+	for i, item := range held {
+		out[i] = item.Item
 	}
 	return out
 }

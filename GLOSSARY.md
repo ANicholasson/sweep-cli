@@ -122,6 +122,10 @@ _Avoid_: snapshot, checksum, hash
 Leaving a Candidate in place during a Clean because a Safety rule said so, reported with that rule. A Fingerprint skip is back at its path, and nothing inside it was removed.
 _Avoid_: failure, error
 
+**Withheld**:
+A Candidate a Clean leaves in place because it is an Ignore path, is beneath one, or holds one, reported with that Ignore path. Nothing inside it is touched and it is not renamed aside. It is not a Skip. A Skip is a Safety rule's doing.
+_Avoid_: skip, failure
+
 ### Proving it works
 
 **Fixture**:

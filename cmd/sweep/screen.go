@@ -14,6 +14,7 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/plan"
+	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 	"github.com/ANicholasson/sweep-cli/internal/system/files"
 	"github.com/ANicholasson/sweep-cli/internal/tui"
 )
@@ -31,7 +32,7 @@ func screenCommand(stdin io.Reader, stdout, stderr io.Writer) int {
 		return misused
 	}
 	shown := result
-	shown.Candidates = withoutHeldIgnore(result.Candidates, ignore)
+	shown.Candidates = scan.DropWithheld(files.Disk{}, result.Candidates, ignore)
 	code, err := show(in, out, tui.New(shown), func(picked []domain.Candidate) (plan.Plan, error) {
 		return plan.Record(files.Disk{}, shown.Roots, picked)
 	}, func(built plan.Plan) (int, string) {

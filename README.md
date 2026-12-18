@@ -30,10 +30,13 @@ fails, the list returns with the error under the keys and the ticks
 kept. Nothing is moved yet. `j` and `k` move through that review, and
 the total stays on screen. `n` returns to the list and the ticks stay.
 `y` confirms. Confirming writes that Plan and runs the same Clean as
-`sweep clean --plan`, renaming each Candidate aside and re-checking the
+`sweep clean --plan`. That Clean reads the Configuration then, so an
+Ignore path in force at confirm time withholds a Candidate the list
+still shows. It renames aside each Candidate it takes and re-checks the
 Git rule, the Root rule and the Fingerprint of that moved tree. The
 screen then shows what was moved to the trash, each Skip with its rule,
-and each failure. `j` and `k` move
+each Withheld Candidate with the Ignore path that kept it, and each
+failure. `j` and `k` move
 through that report, and quit stays on screen. Trashed space is
 described as moved to the trash. `q` leaves that screen. Quitting from
 the list, or from the review, writes no Plan and removes nothing.
@@ -44,10 +47,12 @@ When there is no interactive terminal, sweep says so and points at
 The exit status is 0 when the user quits without confirming, or when
 every Candidate in the confirmed Plan was moved. It is 1 when the
 terminal cannot be read or the drawing cannot be written, when a
-confirmed Clean skipped or could not move a Candidate, or when the Plan
-cannot be written. It is 2 when there is no interactive terminal, the
-configuration file is rejected, or a Root is not a directory, in which
-case the screen does not open, and when the Plan path is refused.
+confirmed Clean skipped, withheld, or could not move a Candidate, or
+when the Plan cannot be written. It is 2 when there is no interactive
+terminal, the configuration file is rejected, or a Root is not a
+directory, in which case the screen does not open, when the Plan path
+is refused, and when the Configuration is rejected as the Clean starts,
+in which case nothing is moved.
 
     sweep scan [--json] [--no-shared-caches] [Root...]
 
@@ -204,6 +209,12 @@ A usage error writes no Plan.
     sweep clean --plan file [--delete]
 
 `sweep clean --plan file` carries out exactly the Plan in that file.
+It reads the Configuration before it acts, and it obeys the Ignore paths
+in force when it runs, not when the Plan was written. A Configuration
+that is rejected stops the Clean before anything is moved. A Candidate
+that is an Ignore path, is beneath one, or holds one is Withheld: it is
+left in place and reported with the Ignore path that kept it. Nothing
+inside it is touched and it is not renamed aside.
 Immediately before it takes a Candidate it re-checks the Git rule and the
 Root rule, renames the Candidate aside inside its Root, and
 re-checks the Fingerprint of that moved tree. A Candidate that fails the
@@ -216,7 +227,7 @@ reaches the Candidate from a Root one component at a time and does not
 follow a Link, so a directory above the Candidate that was swapped for a
 Link is a Skip. A Candidate that holds a directory sweep cannot read is a
 Skip under the Git rule, because a repository with tracked files could be
-inside it. Every other Candidate is moved to the trash. On Linux that is
+inside it. A Candidate that passes those rules is moved to the trash. On Linux that is
 `$XDG_DATA_HOME/Trash`, or `~/.local/share/Trash` when `XDG_DATA_HOME` is
 unset. On macOS a Candidate on the same volume as the home directory goes
 to `~/.Trash`, and one on another volume goes to that volume's
@@ -225,23 +236,23 @@ to `~/.Trash`, and one on another volume goes to that volume's
 so a run can keep the machine's own trash untouched. A Candidate the trash
 cannot take is reported as a failure and left in place. sweep does not
 delete it, and the rest of the Plan continues.
-The summary lists what was moved to the trash, what was skipped and what
-failed. Space that was moved is not called reclaimed.
+The summary lists what was moved to the trash, what was skipped, what
+was withheld and what failed. Space that was moved is not called reclaimed.
 
 `--delete` makes that one run Delete instead of Trash. The output says
 the removal is permanent before anything is removed. Delete uses the same
-rename and the same three Safety rules. The summary lists what
+Withheld check, the same rename and the same three Safety rules. The summary lists what
 was deleted and calls that space reclaimed. A Candidate that could not
 be deleted is a failure, and the rest of the Plan continues. No
 configuration key can make Delete the default. `--delete` on a dry run
 is a usage error, and nothing is removed.
 
 The exit status is 0 when every Candidate in the Plan was moved or
-deleted, 1 when a Candidate was skipped or could not be moved or
-deleted, and 2 when the Plan is missing from the command, is malformed
+deleted, 1 when a Candidate was skipped, withheld, or could not be moved
+or deleted, and 2 when the Plan is missing from the command, is malformed
 or has an unknown version, a Root or a Candidate is not a clean absolute
-path, `--delete` is set on a dry run, or this operating system has no
-trash yet.
+path, the configuration file is rejected, `--delete` is set on a dry run,
+or this operating system has no trash yet.
 A refused Clean removes nothing. `--delete` does not use the trash, so
 the last of those refusals applies only to a Clean that moves.
 

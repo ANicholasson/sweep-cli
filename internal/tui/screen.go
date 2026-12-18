@@ -442,7 +442,7 @@ func (s Screen) outcomeBody() []drawn {
 	var table reportColumns
 	for _, line := range strings.Split(text, "\n") {
 		switch line {
-		case "Moved to trash", "Deleted", "Skipped", "Failed", "":
+		case "Moved to trash", "Deleted", "Skipped", "Withheld", "Failed", "":
 			table = reportColumns{}
 			lines = append(lines, drawn{text: line})
 			continue
@@ -478,8 +478,14 @@ func measureHeader(line string) (reportColumns, bool) {
 	}
 	words := strings.Join(strings.Fields(line), " ")
 	switch words {
-	case "SIZE PATH", "RULE SIZE PATH", "SIZE PATH ERROR":
-		return reportColumns{pathAt: pathAt, errAt: wordAt(line, "ERROR"), on: true}, true
+	case "SIZE PATH", "RULE SIZE PATH", "SIZE PATH ERROR", "SIZE PATH IGNORE":
+		// ERROR and IGNORE sit after the path. The path is cut first, and
+		// what follows uses only the columns that remain.
+		errAt := wordAt(line, "ERROR")
+		if at := wordAt(line, "IGNORE"); at >= 0 {
+			errAt = at
+		}
+		return reportColumns{pathAt: pathAt, errAt: errAt, on: true}, true
 	default:
 		return reportColumns{}, false
 	}
@@ -515,7 +521,7 @@ func (c reportColumns) path(line string) (string, bool) {
 	if !c.on || line == "" || line == "Nothing." || c.pathAt < 0 {
 		return "", false
 	}
-	if strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Failed ") {
+	if strings.HasPrefix(line, "Moved to trash:") || strings.HasPrefix(line, "Reclaimed:") || strings.HasPrefix(line, "Skipped ") || strings.HasPrefix(line, "Withheld ") || strings.HasPrefix(line, "Failed ") {
 		return "", false
 	}
 	start, ok := runeToByte(line, c.pathAt)
