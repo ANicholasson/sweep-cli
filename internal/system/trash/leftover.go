@@ -80,22 +80,26 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	case pathErr != nil && !os.IsNotExist(pathErr):
 		return 0, pathErr
 	case asideErr != nil:
-		// A record carried into an aside does not mean the nested
-		// Candidate is gone. Its aside path is missing only while the
-		// parent is still aside. Put that nested tree back beside the
-		// record, and leave the record when that cannot be done yet.
-		if carriedAside(dir) {
-			restored, err := restoreCarried(rootAbs, dir, path, aside)
+		// A nested Candidate renamed beside itself can be carried into a
+		// parent aside, so the recorded aside path is missing. Put that
+		// tree back beside the record. A Candidate that is its own Root
+		// has the aside inside it, so the names go back into that Root.
+		// An aside that never happened, or a Candidate that is already
+		// back or gone, drops the record.
+		if pathInfo == nil && carriedAside(dir) {
+			restored, keep, err := restoreCarried(rootAbs, dir, path, aside)
 			if err != nil {
 				return 0, err
 			}
-			if !restored {
+			if keep {
 				return clean.PutLeft, nil
 			}
-			if err := dropRecord(rootAbs, dir, path); err != nil {
-				return 0, err
+			if restored {
+				if err := dropRecord(rootAbs, dir, path); err != nil {
+					return 0, err
+				}
+				return clean.PutRestored, nil
 			}
-			return clean.PutRestored, nil
 		}
 		if err := dropRecord(rootAbs, dir, path); err != nil {
 			return 0, err
@@ -304,41 +308,54 @@ func carriedAside(dir string) bool {
 	}
 }
 
-// restoreCarried puts a nested leftover back in the directory that holds
-// the record. The recorded aside path is not there while a parent of that
-// directory is still aside. False means the nested tree was not moved.
-func restoreCarried(root, dir, path, aside string) (bool, error) {
+// restoreCarried puts a carried leftover back in the directory that holds
+// the record. restored means the tree was put back. keep means the aside
+// is still there and was not moved, so the record stays.
+func restoreCarried(root, dir, path, aside string) (restored, keep bool, err error) {
 	home := filepath.Dir(dir)
 	localAside := filepath.Join(home, filepath.Base(aside))
-	localPath := filepath.Join(home, filepath.Base(path))
-	info, err := os.Lstat(localAside)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
+	info, statErr := os.Lstat(localAside)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return false, false, nil
 		}
-		return false, err
+		return false, false, statErr
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return false, nil
-	}
-	if _, err := os.Lstat(localPath); err == nil {
-		return false, nil
-	} else if !os.IsNotExist(err) {
-		return false, err
+		return false, false, nil
 	}
 	if err := beneathRoot(root, localAside); err != nil {
-		return false, err
+		return false, false, err
+	}
+	if filepath.Dir(aside) == path {
+		if err := beneathRoot(root, home); err != nil {
+			return false, false, err
+		}
+		stayed, err := restoreChildren(root, localAside, home)
+		if err != nil {
+			return false, false, err
+		}
+		if stayed {
+			return false, true, nil
+		}
+		return true, false, nil
+	}
+	localPath := filepath.Join(home, filepath.Base(path))
+	if _, err := os.Lstat(localPath); err == nil {
+		return false, true, nil
+	} else if !os.IsNotExist(err) {
+		return false, false, err
 	}
 	if err := beneathRoot(root, localPath); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if err := moveNew(localAside, root, localPath, root); err != nil {
 		if nameTaken(err) {
-			return false, nil
+			return false, true, nil
 		}
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, false, nil
 }
 
 func takeRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool) error {

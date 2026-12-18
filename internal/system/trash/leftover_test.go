@@ -493,7 +493,7 @@ func TestANestedLeftoverInsideAnAsideIsRestored(t *testing.T) {
 	}
 }
 
-func TestANestedRecordStaysWhileItsAsideIsMissing(t *testing.T) {
+func TestAGoneNestedAsideClearsTheRecord(t *testing.T) {
 	root := t.TempDir()
 	vendor := filepath.Join(root, "vendor")
 	modules := filepath.Join(vendor, "node_modules")
@@ -529,21 +529,86 @@ func TestANestedRecordStaysWhileItsAsideIsMissing(t *testing.T) {
 		t.Fatalf("the nested record was not found: %+v", left)
 	}
 	result, err := (Mover{}).PutBack(root, nested)
-	if err != nil || result != clean.PutLeft {
+	if err != nil || result != clean.PutCleared {
 		t.Fatalf("result %v, %v", result, err)
 	}
 	again, err := Read([]string{root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	for _, item := range again {
 		if item.Path == modules {
-			found = true
+			t.Fatalf("a gone aside left its record: %+v", again)
 		}
 	}
-	if !found {
-		t.Fatal("the nested record was dropped while the parent is still aside")
+}
+
+func TestARecordUnderAnAsideNamedParentClearsWhenTheAsideIsGone(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, ".cache.aside.1")
+	src := filepath.Join(parent, "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(held, src); err != nil {
+		t.Fatal(err)
+	}
+	left := readOne(t, root)
+	result, err := (Mover{}).PutBack(root, left)
+	if err != nil || result != clean.PutCleared {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	again, err := Read([]string{root})
+	if err != nil || len(again) != 0 {
+		t.Fatalf("the record stayed: %+v, %v", again, err)
+	}
+	got, err := os.ReadFile(filepath.Join(src, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the Candidate is %q, %v", got, err)
+	}
+}
+
+func TestARelocatedRootComesBackAsThatRoot(t *testing.T) {
+	top := t.TempDir()
+	cache := filepath.Join(top, "cache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Mover{}).RenameAside(cache, cache); err != nil {
+		t.Fatal(err)
+	}
+	ancestor := filepath.Join(top, ".parent.aside.1")
+	if err := os.Mkdir(ancestor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relocated := filepath.Join(ancestor, "cache")
+	if err := os.Rename(cache, relocated); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{relocated})
+	if err != nil || len(left) != 1 || left[0].Path != cache {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	result, err := (Mover{}).PutBack(top, left[0])
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(relocated, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the Root is %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(relocated, "cache")); !os.IsNotExist(err) {
+		t.Fatalf("the Root was put back as a child of itself: %v", err)
 	}
 }
 
