@@ -72,6 +72,14 @@ func matchesAnswerKey(t *testing.T, dir string) {
 	if len(key.Candidates) == 0 {
 		t.Error("the answer key lists no Candidate")
 	}
+	if len(key.SharedCaches) == 0 {
+		t.Error("the answer key lists no Shared cache Root")
+	}
+	for _, p := range key.SharedCaches {
+		if !isDir(dir, p) {
+			t.Errorf("Shared cache Root %s is not a directory in the Fixture", p)
+		}
+	}
 	for _, c := range key.Candidates {
 		if !isDir(dir, c.Path) {
 			t.Errorf("Candidate %s is not a directory in the Fixture", c.Path)
@@ -312,7 +320,11 @@ func recognised(dir, p string) (string, bool) {
 					return r.Kind.String(), true
 				}
 			case domain.InSharedCache:
-				loc := "home/" + sharedLocation(w)
+				loc := sharedLocation(w)
+				if loc == "" {
+					continue
+				}
+				loc = "home/" + loc
 				if w.Split {
 					if path.Dir(p) == loc {
 						return r.Kind.String(), true
@@ -340,7 +352,11 @@ func inSharedCache(p string) bool {
 			if !ok {
 				continue
 			}
-			loc := "home/" + sharedLocation(w)
+			loc := sharedLocation(w)
+			if loc == "" {
+				continue
+			}
+			loc = "home/" + loc
 			if p == loc || strings.HasPrefix(p, loc+"/") {
 				return true
 			}

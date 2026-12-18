@@ -39,7 +39,7 @@ git -C "$S/broken" init -q -b main
 printf 'garbage\n' > "$S/broken/.git/HEAD"
 ```
 
-`git -C "$S/broken" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/unreadable-json -C "$S" -- scan --json "$S"`. Exit status `1`. `candidates` has `$S/open/node_modules` and the npm cache, and not `$S/broken/node_modules`. `unanswered` has one entry, `$S/broken/node_modules`, with the error `git could not answer`.
+`git -C "$S/broken" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/unreadable-json -C "$S" -- scan --json "$S"`. Exit status `1`. `candidates` has `$S/open/node_modules` and every Answer key Candidate whose path starts with `home/`, and not `$S/broken/node_modules`. `unanswered` has one entry, `$S/broken/node_modules`, with the error `git could not answer`.
 - **Unreadable git, table.** Run `"$H" run "$RUN" scan-git/unreadable-table -C "$S" -- scan "$S"`. Exit status `1`. stdout has the row for `$S/open/node_modules`, the heading `Git could not answer, so a path it might track is not a Candidate`, and `  $S/broken/node_modules`.
 - **Symlink ancestor.** Build two scratch trees. The symlink is not the last component of the Root, so the Root keeps that spelling.
 
@@ -58,7 +58,7 @@ ln -s "$L/real/proj" "$L/via"
 ln -s "$L/else" "$L/decoy/jump"
 ```
 
-`git -C "$L/real" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/symlink-above -C "$L" -- scan --json "$L/via/app"`. Exit status `1`. `candidates` has the npm cache and not `$L/via/app/node_modules`. `unanswered` has that path, with the error `git could not answer`. Run `"$H" run "$RUN" scan-git/symlink-beside -C "$L" -- scan --json "$L/decoy/jump/app"`. Exit status `0`. `candidates` has `$L/decoy/jump/app/node_modules` and the npm cache. `unanswered` is `[]`.
+`git -C "$L/real" ls-files` exits non-zero. Run `"$H" run "$RUN" scan-git/symlink-above -C "$L" -- scan --json "$L/via/app"`. Exit status `1`. `candidates` has every Answer key Candidate whose path starts with `home/` and not `$L/via/app/node_modules`. `unanswered` has that path, with the error `git could not answer`. Run `"$H" run "$RUN" scan-git/symlink-beside -C "$L" -- scan --json "$L/decoy/jump/app"`. Exit status `0`. `candidates` has `$L/decoy/jump/app/node_modules` and every Answer key Candidate whose path starts with `home/`. `unanswered` is `[]`.
 - **Nested damaged repository.** `outer` is a repository git can read. `outer/sub` is a repository inside it, and its `.git/HEAD` is garbage. `outer/sub/node_modules` was tracked there.
 
 ```bash

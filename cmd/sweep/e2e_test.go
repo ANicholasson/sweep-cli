@@ -50,10 +50,11 @@ func build(t *testing.T) binaries {
 }
 
 type answerKey struct {
-	Version    int
-	Root       string
-	Candidates []struct{ Path, Kind string }
-	Traps      []struct{ Path, Reason string }
+	Version      int
+	Root         string
+	SharedCaches []string `json:"shared_caches"`
+	Candidates   []struct{ Path, Kind string }
+	Traps        []struct{ Path, Reason string }
 }
 
 func (b binaries) buildFixture(t *testing.T) (string, answerKey) {

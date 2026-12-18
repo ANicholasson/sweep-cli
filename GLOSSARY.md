@@ -133,5 +133,5 @@ A path in the Fixture that looks like a Candidate but must survive a Clean. A Tr
 _Avoid_: decoy, negative case
 
 **Answer key**:
-The file the fixture tool writes beside the Fixture. It lists every Candidate a Scan must find, with its path and Kind, and every Trap, with the reason a Clean must leave it. For a Trap that is also a Candidate, that reason holds unless the Plan holds it and it has not changed. It holds no Sizes, because those are checked against the built tree.
+The file the fixture tool writes beside the Fixture. It lists every Candidate a Scan must find, with its path and Kind, and every Trap, with the reason a Clean must leave it. It lists the Shared cache Roots the Fixture builds, in the order a Scan prints them. For a Trap that is also a Candidate, that reason holds unless the Plan holds it and it has not changed. It holds no Sizes, because those are checked against the built tree.
 _Avoid_: expected results, golden file
