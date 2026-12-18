@@ -196,6 +196,9 @@ func (d *recordDir) freeID() (string, error) {
 }
 
 func (d *recordDir) write(id string, body []byte) error {
+	if err := d.clearTemps(); err != nil {
+		return err
+	}
 	tmp := ".tmp-" + id
 	fd, err := openAt(d.fd, tmp, syscall.O_CREAT|syscall.O_EXCL|syscall.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
 	if err != nil {
@@ -223,6 +226,30 @@ func (d *recordDir) write(id string, body []byte) error {
 		return err
 	}
 	return nil
+}
+
+func (d *recordDir) clearTemps() error {
+	names, err := namesOf(d.fd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, ".tmp-") {
+			continue
+		}
+		if err := unix.Unlinkat(d.fd, name, 0); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncUnsupported(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	return errno == syscall.EINVAL || errno == syscall.ENOTSUP
 }
 
 func realNames(names []string) []string {

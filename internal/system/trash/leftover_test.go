@@ -242,6 +242,41 @@ func TestPutBackClearsTheRecordWhereItWasFound(t *testing.T) {
 	}
 }
 
+func TestAStaleTempFileDoesNotBlockTheNextRecord(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, domain.RecordDir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".tmp-1"), []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		ents, _ := os.ReadDir(dir)
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("%v; record dir holds %v", err, names)
+	}
+	if _, err := os.Lstat(filepath.Join(held, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil || len(left) != 1 || left[0].Path != src || left[0].Aside != held {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+}
+
 func TestADifferentAsideIsNotForgotten(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "node_modules")

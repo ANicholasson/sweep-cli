@@ -3,6 +3,7 @@
 package trash
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -68,6 +69,12 @@ func removeName(dirfd int, name string) error {
 func namesOf(fd int) ([]string, error) {
 	dup, err := syscall.Dup(fd)
 	if err != nil {
+		return nil, err
+	}
+	// A directory offset is shared by every dup, so a previous listing would
+	// otherwise make this one return nothing.
+	if _, err := unix.Seek(dup, 0, io.SeekStart); err != nil {
+		_ = syscall.Close(dup)
 		return nil, err
 	}
 	f := os.NewFile(uintptr(dup), "")

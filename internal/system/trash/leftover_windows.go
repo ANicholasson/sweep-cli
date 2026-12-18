@@ -214,6 +214,9 @@ func (d *recordDir) freeID() (string, error) {
 }
 
 func (d *recordDir) write(id string, body []byte) error {
+	if err := d.clearTemps(); err != nil {
+		return err
+	}
 	tmp := ".tmp-" + id
 	h, err := createNewFile(d.fd, tmp)
 	if err != nil {
@@ -244,6 +247,22 @@ func (d *recordDir) write(id string, body []byte) error {
 		return err
 	}
 	_ = syscall.CloseHandle(src)
+	return nil
+}
+
+func (d *recordDir) clearTemps() error {
+	names, err := listNames(d.fd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, ".tmp-") {
+			continue
+		}
+		if err := removeRelative(d.fd, name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	return nil
 }
 

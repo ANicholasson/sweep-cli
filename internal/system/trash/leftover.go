@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
@@ -276,16 +274,4 @@ func restoreChildren(root, held, path string) (stayed bool, err error) {
 		return true, nil
 	}
 	return false, removeEmptyName(root, filepath.Dir(held), filepath.Base(held))
-}
-
-func syncUnsupported(err error) bool {
-	var errno syscall.Errno
-	if !errors.As(err, &errno) {
-		return false
-	}
-	if errno == syscall.EINVAL || errno == syscall.ENOTSUP {
-		return true
-	}
-	// Windows reports ERROR_INVALID_FUNCTION for a directory sync.
-	return runtime.GOOS == "windows" && errno == 1
 }
