@@ -1081,7 +1081,7 @@ func TestAScanSaysWhenGitIsMissing(t *testing.T) {
 			t.Errorf("the Fixture changed during a Scan: %s", d)
 		}
 	})
-	env := prependPath(without(b.commandEnv(t), "PATH", "Path", "path"), b.dockerDir(t))
+	env := prependPath(without(b.commandEnv(t), "PATH", "Path", "path"), sweeptest.DockerStandIn(t))
 
 	got := b.runWith(t, dir, env, "scan", "--json", root)
 	if got.status != 1 || got.stderr != "" {

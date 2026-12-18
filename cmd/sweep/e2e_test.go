@@ -19,6 +19,12 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sweeptest.CloseDockerStandIn()
+	os.Exit(code)
+}
+
 type binaries struct {
 	sweep, fixture string
 	config         string
@@ -30,9 +36,6 @@ type binaries struct {
 	// uses the Recycle Bin of the volume that holds the path.
 	data     string
 	omitData bool
-	// docker is the stand-in directory for this value, filled on the first
-	// command environment so later runs of the same value reuse it.
-	docker string
 	// omitHome leaves the home directory unset. The configuration, cache
 	// and data directories are still set. On macOS the configuration
 	// directory is the home directory, so a test does not set this there.
@@ -264,7 +267,7 @@ func gitCmd(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func (b *binaries) commandEnv(t *testing.T) []string {
+func (b binaries) commandEnv(t *testing.T) []string {
 	t.Helper()
 	configHome, cacheHome := b.userHomes(t)
 	dataHome := b.data
@@ -290,15 +293,7 @@ func (b *binaries) commandEnv(t *testing.T) []string {
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)
 	}
-	return prependPath(env, b.dockerDir(t))
-}
-
-func (b *binaries) dockerDir(t *testing.T) string {
-	t.Helper()
-	if b.docker == "" {
-		b.docker = sweeptest.DockerStandIn(t)
-	}
-	return b.docker
+	return prependPath(env, sweeptest.DockerStandIn(t))
 }
 
 func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
@@ -316,6 +311,9 @@ func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
 	bad := exec.Command(bin, "info")
 	if err := bad.Run(); err == nil {
 		t.Fatal("a command other than system df succeeded")
+	}
+	if again := sweeptest.DockerStandIn(t); again != dir {
+		t.Fatalf("second stand-in %s, want the same directory %s", again, dir)
 	}
 }
 
