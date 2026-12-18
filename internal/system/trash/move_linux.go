@@ -58,6 +58,8 @@ func (m Mover) locate(abs, root string) (string, error) {
 	}
 	// A Link at the home trash is followed, because that is where the files
 	// land. The Candidate is not: deviceOf stays on the spelled path.
+	// A Trash that cannot be resolved still yields the file system it sits
+	// on, so a Candidate on another file system is not blocked.
 	homeDev, err := resolvedDevice(filepath.Join(m.home, "Trash"))
 	if err != nil {
 		return "", err
@@ -210,20 +212,26 @@ func topDir(path, root string) (string, error) {
 }
 
 // resolvedDevice is the file system path will be created on. Links are
-// followed. A missing final component uses the nearest existing ancestor.
+// followed. A component that is missing, or that exists but cannot be
+// resolved, uses the nearest ancestor that can.
 func resolvedDevice(path string) (uint64, error) {
 	cur := filepath.Clean(path)
+	var first error
 	for {
 		resolved, err := filepath.EvalSymlinks(cur)
 		if err == nil {
-			return statDevice(resolved)
+			dev, statErr := statDevice(resolved)
+			if statErr == nil {
+				return dev, nil
+			}
+			err = statErr
 		}
-		if !os.IsNotExist(err) {
-			return 0, err
+		if first == nil {
+			first = err
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return 0, err
+			return 0, first
 		}
 		cur = parent
 	}
@@ -263,7 +271,7 @@ func deviceOf(path string) (uint64, error) {
 func refuseMount(path, root string) error {
 	parent := filepath.Dir(path)
 	name := filepath.Base(path)
-	dirfd, err := openBeneath(parent, root)
+	dirfd, err := openForMount(parent, root)
 	if err != nil {
 		return err
 	}
@@ -277,6 +285,40 @@ func refuseMount(path, root string) error {
 	}
 	defer func() { _ = syscall.Close(fd) }()
 	return walkMount(fd)
+}
+
+// openForMount is the Root walk openBeneath uses. Root "/" contains every
+// absolute path, which contains does not report, so that Root is walked
+// from "/" one component at a time instead of opened by its spelling.
+func openForMount(dir, root string) (int, error) {
+	dir = filepath.Clean(dir)
+	root = filepath.Clean(root)
+	if root == string(filepath.Separator) && filepath.IsAbs(dir) {
+		return walkFromSlash(dir)
+	}
+	return openBeneath(dir, root)
+}
+
+func walkFromSlash(dir string) (int, error) {
+	fd, err := openFinalNoFollow(string(filepath.Separator))
+	if err != nil {
+		return -1, err
+	}
+	if dir == string(filepath.Separator) {
+		return fd, nil
+	}
+	for _, name := range strings.Split(strings.TrimPrefix(dir, string(filepath.Separator)), string(filepath.Separator)) {
+		if name == "" || name == "." {
+			continue
+		}
+		next, err := openAt(fd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+		_ = syscall.Close(fd)
+		if err != nil {
+			return -1, &os.PathError{Op: "open", Path: dir, Err: err}
+		}
+		fd = next
+	}
+	return fd, nil
 }
 
 func walkMount(fd int) error {

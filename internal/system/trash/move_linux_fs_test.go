@@ -410,6 +410,79 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		}
 	})
 
+	t.Run("unresolvable home trash", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		blocked := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_DATA_HOME", blocked)
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, trash)
+		assertRelativeInfo(t, trash, "my proj/node_modules")
+	})
+
+	t.Run("home trash is a symlink loop", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		loop := filepath.Join(t.TempDir(), "loop")
+		if err := os.Symlink(loop, loop); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_DATA_HOME", loop)
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, trash)
+		assertRelativeInfo(t, trash, "my proj/node_modules")
+	})
+
+	t.Run("root slash does not follow a link", func(t *testing.T) {
+		top := mountTmpfs(t)
+		root := filepath.Join(t.TempDir(), "projects")
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(top, "outside")
+		mountPoint := filepath.Join(outside, "node_modules", "mnt")
+		if err := os.MkdirAll(mountPoint, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secretDir := filepath.Join(t.TempDir(), "secret")
+		if err := os.Mkdir(secretDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secret := filepath.Join(secretDir, "precious.txt")
+		if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount(secretDir, mountPoint, "", unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) })
+		if err := os.Symlink(outside, filepath.Join(root, "app")); err != nil {
+			t.Fatal(err)
+		}
+		err := openMover(t).Move(string(filepath.Separator), filepath.Join(root, "app", "node_modules"))
+		if err == nil || errors.Is(err, errHoldsMount) {
+			t.Fatalf("Move = %v, the walk listed a tree outside the Root", err)
+		}
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("Move = %v, want the Link refused", err)
+		}
+		got, rerr := os.ReadFile(secret)
+		if rerr != nil || string(got) != "precious\n" {
+			t.Fatalf("mounted bytes %q, %v", got, rerr)
+		}
+	})
+
 	t.Run("root is the top directory", func(t *testing.T) {
 		top := mountTmpfs(t)
 		requireOtherDevice(t, data, top)
