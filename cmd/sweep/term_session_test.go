@@ -129,6 +129,11 @@ func (s *termSession) close() {
 	if s.in != nil {
 		_ = s.in.Close()
 	}
+	// The stand-in on PATH is removed when the test ends. Wait until the
+	// screen has exited so it cannot look up docker after that directory is gone.
+	if s.done != nil {
+		<-s.done
+	}
 }
 
 func (s *termSession) highlight(t *testing.T, part string) {
