@@ -255,6 +255,26 @@ func TestAnUnreadableTrackedPathIsNotAnAnswer(t *testing.T) {
 	}
 }
 
+func TestTheIndexIsReadAgainAfterItChanges(t *testing.T) {
+	root := t.TempDir()
+	modules := filepath.Join(root, "real", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "init", "-q", "-b", "main")
+	if _, in, ok := (Local{}).indexNames(root, modules, nil); !ok || in {
+		t.Fatalf("before the file is tracked: in = %v, ok = %v", in, ok)
+	}
+	git(t, root, "add", "--", "real/node_modules/a.js")
+	git(t, root, "commit", "-q", "-m", "Track")
+	if _, in, ok := (Local{}).indexNames(root, modules, nil); !ok || !in {
+		t.Fatalf("after the file is tracked: in = %v, ok = %v, want the new name", in, ok)
+	}
+}
+
 func relsOf(dirs []indexedDir) []string {
 	out := make([]string, len(dirs))
 	for i, d := range dirs {
