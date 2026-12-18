@@ -44,9 +44,25 @@ func place(abs, filesDir, infoDir string) (string, string, error) {
 			}
 			return "", "", cerr
 		}
+		// The info file is closed. A test can stop the process here, before
+		// the caller renames the Candidate into the trash.
+		holdAfterInfo()
 		return name, infoPath, nil
 	}
 	return "", "", errors.New("the trash has no free name")
+}
+
+// holdAfterInfo blocks when SWEEP_AFTER_INFO is set. The info file is
+// already on disk and the Candidate has not been renamed into the trash.
+// A test sets it so it can stop the process at that step. Unset, it
+// returns at once.
+func holdAfterInfo() {
+	if os.Getenv("SWEEP_AFTER_INFO") == "" {
+		return
+	}
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 func exists(path string) bool {
