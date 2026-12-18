@@ -226,15 +226,24 @@ reaches the Candidate from a Root one component at a time and does not
 follow a Link, so a directory above the Candidate that was swapped for a
 Link is a Skip. A Candidate that holds a directory sweep cannot read is a
 Skip under the Git rule, because a repository with tracked files could be
-inside it. Every other Candidate is moved to the trash. On Linux that is
-`$XDG_DATA_HOME/Trash`, or `~/.local/share/Trash` when `XDG_DATA_HOME` is
-unset. On macOS a Candidate on the same volume as the home directory goes
+inside it. Every other Candidate is moved to the trash. On Linux a
+Candidate on the same file system as the home trash goes to
+`$XDG_DATA_HOME/Trash`, or to `~/.local/share/Trash` when `XDG_DATA_HOME`
+is unset or not absolute. A Candidate on another file system goes to that
+file system's own trash: `$topdir/.Trash/<user id>` when `$topdir/.Trash`
+is a directory with the sticky bit set and is not a Link, and
+`$topdir/.Trash-<user id>` otherwise, created when it is missing. The info
+file there records the path relative to `$topdir`. When that file system
+has no trash, the Candidate stays in place and the failure names
+`--delete`. A Candidate that holds a mount point is a failure and stays in
+place. On macOS a Candidate on the same volume as the home directory goes
 to `~/.Trash`, and one on another volume goes to that volume's
 `.Trashes/<user id>`. On Windows it is the Recycle Bin. A set
-`XDG_DATA_HOME` names a trash directory instead, on Windows as on Linux,
-so a run can keep the machine's own trash untouched. A Candidate the trash
-cannot take is reported as a failure and left in place. sweep does not
-delete it, and the rest of the Plan continues.
+`XDG_DATA_HOME` names a trash directory on Windows, and on Linux it names
+the home trash when the path is absolute, so a run can keep the machine's
+own trash untouched. A Candidate the trash cannot take is reported as a
+failure and left in place. sweep does not delete it, and the rest of the
+Plan continues.
 The summary lists what was moved to the trash, what was skipped and what
 failed. Space that was moved is not called reclaimed.
 

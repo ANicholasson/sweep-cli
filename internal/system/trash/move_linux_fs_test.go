@@ -1,0 +1,425 @@
+//go:build linux
+
+package trash
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// TestASecondFileSystemHasItsOwnTrash is skipped, with the reason, when this
+// process cannot mount a second file system. It does not ask for more rights.
+func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
+	if !secondFileSystem(t) {
+		return
+	}
+	home := t.TempDir()
+	data := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", data)
+
+	t.Run("sticky directory", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		shared := filepath.Join(top, ".Trash")
+		if err := os.Mkdir(shared, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(shared, os.ModeSticky|0o777); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode()&os.ModeSticky == 0 {
+			t.Fatalf("shared trash mode %v", info.Mode())
+		}
+		uidDir := filepath.Join(shared, strconv.Itoa(os.Getuid()))
+		if _, err := os.Lstat(uidDir); !os.IsNotExist(err) {
+			t.Fatalf("user trash already exists: %v", err)
+		}
+		m := openMover(t)
+		held, err := m.RenameAside(root, candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.MoveAs(root, held, candidate); err != nil {
+			t.Fatal(err)
+		}
+		assertMoved(t, candidate, uidDir)
+		assertRelativeInfo(t, uidDir, "my proj/node_modules")
+		assertNotInDataTrash(t, data)
+		if err := m.Restore(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "keep\n" {
+			t.Fatalf("restored %q", got)
+		}
+	})
+
+	t.Run("missing shared trash", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		if _, err := os.Lstat(fallback); !os.IsNotExist(err) {
+			t.Fatalf("fallback already exists: %v", err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(top, ".Trash")); !os.IsNotExist(err) {
+			t.Fatalf("the shared trash was created: %v", err)
+		}
+		assertMoved(t, candidate, fallback)
+		assertRelativeInfo(t, fallback, "my proj/node_modules")
+		assertNotInDataTrash(t, data)
+	})
+
+	t.Run("shared trash is a link", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.Mkdir(elsewhere, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(elsewhere, os.ModeSticky|0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, filepath.Join(top, ".Trash")); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, fallback)
+		assertRelativeInfo(t, fallback, "my proj/node_modules")
+		if _, err := os.Lstat(filepath.Join(elsewhere, strconv.Itoa(os.Getuid()))); !os.IsNotExist(err) {
+			t.Fatalf("the Link was used as the trash: %v", err)
+		}
+	})
+
+	t.Run("shared trash without the sticky bit", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		shared := filepath.Join(top, ".Trash")
+		if err := os.Mkdir(shared, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(shared, strconv.Itoa(os.Getuid()))); !os.IsNotExist(err) {
+			t.Fatalf("a directory without the sticky bit was used: %v", err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, fallback)
+		assertRelativeInfo(t, fallback, "my proj/node_modules")
+	})
+
+	t.Run("user directory is occupied", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		prepareSticky(t, top)
+		uidPath := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()))
+		if err := os.WriteFile(uidPath, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(uidPath)
+		if err != nil || string(got) != "x" {
+			t.Fatalf("the occupied name was replaced: %q, %v", got, err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, fallback)
+	})
+
+	t.Run("neither directory", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		if err := unix.Mount("", top, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+			t.Fatal(err)
+		}
+		err := openMover(t).Move(root, candidate)
+		if err == nil || !strings.Contains(err.Error(), "this file system has no trash") || !strings.Contains(err.Error(), "--delete") {
+			t.Fatalf("Move = %v", err)
+		}
+		got, rerr := os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if rerr != nil || string(got) != "keep\n" {
+			t.Fatalf("candidate bytes %q, %v", got, rerr)
+		}
+		assertNotInDataTrash(t, data)
+		if _, statErr := os.Lstat(filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))); !os.IsNotExist(statErr) {
+			t.Fatalf("a trash directory was created: %v", statErr)
+		}
+	})
+
+	t.Run("mount point inside", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		mountPoint := filepath.Join(candidate, "mnt")
+		if err := os.Mkdir(mountPoint, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(t.TempDir(), "outside")
+		if err := os.Mkdir(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secret := filepath.Join(outside, "precious.txt")
+		if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount(outside, mountPoint, "", unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) })
+		prepareSticky(t, top)
+		err := openMover(t).Move(root, candidate)
+		if err == nil || !strings.Contains(err.Error(), "mount point") {
+			t.Fatalf("Move = %v", err)
+		}
+		got, rerr := os.ReadFile(secret)
+		if rerr != nil || string(got) != "precious\n" {
+			t.Fatalf("mounted bytes %q, %v", got, rerr)
+		}
+		got, rerr = os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if rerr != nil || string(got) != "keep\n" {
+			t.Fatalf("candidate bytes %q, %v", got, rerr)
+		}
+		if _, statErr := os.Lstat(mountPoint); statErr != nil {
+			t.Fatal(statErr)
+		}
+		assertNotInDataTrash(t, data)
+		uidDir := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()), "files", "node_modules")
+		if _, statErr := os.Lstat(uidDir); !os.IsNotExist(statErr) {
+			t.Fatalf("the mount went to the trash: %v", statErr)
+		}
+	})
+
+	t.Run("bind mount on the same file system", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		outside := filepath.Join(top, "elsewhere")
+		if err := os.Mkdir(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secret := filepath.Join(outside, "precious.txt")
+		if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var parent, source unix.Stat_t
+		if err := unix.Stat(candidate, &parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Stat(outside, &source); err != nil {
+			t.Fatal(err)
+		}
+		if parent.Dev != source.Dev {
+			t.Fatalf("source device %d, candidate device %d", source.Dev, parent.Dev)
+		}
+		mountPoint := filepath.Join(candidate, "mnt")
+		if err := os.Mkdir(mountPoint, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount(outside, mountPoint, "", unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) })
+		prepareSticky(t, top)
+		err := openMover(t).Move(root, candidate)
+		if err == nil || !strings.Contains(err.Error(), "mount point") {
+			t.Fatalf("Move = %v", err)
+		}
+		got, rerr := os.ReadFile(secret)
+		if rerr != nil || string(got) != "precious\n" {
+			t.Fatalf("mounted bytes %q, %v", got, rerr)
+		}
+		if _, statErr := os.Lstat(candidate); statErr != nil {
+			t.Fatal(statErr)
+		}
+	})
+
+	t.Run("link above the root", func(t *testing.T) {
+		base := t.TempDir()
+		real := mountTmpfsAt(t, filepath.Join(base, "real"))
+		requireOtherDevice(t, data, real)
+		_, candidate := makeCandidate(t, real)
+		if err := os.Symlink(real, filepath.Join(base, "link")); err != nil {
+			t.Fatal(err)
+		}
+		prepareSticky(t, real)
+		spelledRoot := filepath.Join(base, "link", "my proj")
+		spelled := filepath.Join(spelledRoot, "node_modules")
+		if err := openMover(t).Move(spelledRoot, spelled); err != nil {
+			t.Fatal(err)
+		}
+		uidDir := filepath.Join(real, ".Trash", strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, uidDir)
+		assertRelativeInfo(t, uidDir, "my proj/node_modules")
+		if _, err := os.Lstat(filepath.Join(real, "my proj", ".Trash-"+strconv.Itoa(os.Getuid()))); !os.IsNotExist(err) {
+			t.Fatalf("the trash is under the Link: %v", err)
+		}
+	})
+
+	t.Run("relative data home", func(t *testing.T) {
+		work := t.TempDir()
+		t.Chdir(work)
+		t.Setenv("XDG_DATA_HOME", "relative/data")
+		top := mountTmpfs(t)
+		root, candidate := makeCandidate(t, top)
+		prepareSticky(t, top)
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		uidDir := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()))
+		assertMoved(t, candidate, uidDir)
+		if _, err := os.Lstat(filepath.Join(work, "relative")); !os.IsNotExist(err) {
+			t.Fatalf("a relative XDG_DATA_HOME was used: %v", err)
+		}
+	})
+}
+
+func secondFileSystem(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("SWEEP_TRASH_MOUNT") == "1" {
+		return true
+	}
+	bin, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("unshare", "--user", "--map-root-user", "--mount", bin, "-test.run=^"+t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "SWEEP_TRASH_MOUNT=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if bytes.Contains(out, []byte("--- FAIL:")) {
+			t.Fatalf("second file system: %v\n%s", err, out)
+		}
+		reason := strings.TrimSpace(string(out))
+		if reason == "" {
+			reason = err.Error()
+		}
+		t.Skipf("cannot make a second file system: %s", reason)
+	}
+	return false
+}
+
+func mountTmpfs(t *testing.T) string {
+	t.Helper()
+	return mountTmpfsAt(t, filepath.Join(t.TempDir(), "vol"))
+}
+
+func mountTmpfsAt(t *testing.T, path string) string {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("tmpfs", path, "tmpfs", 0, ""); err != nil {
+		t.Fatalf("tmpfs: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(path, unix.MNT_DETACH) })
+	return path
+}
+
+func requireOtherDevice(t *testing.T, a, b string) {
+	t.Helper()
+	var sa, sb unix.Stat_t
+	if err := unix.Stat(a, &sa); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(b, &sb); err != nil {
+		t.Fatal(err)
+	}
+	if sa.Dev == sb.Dev {
+		t.Fatalf("device %d is shared by %s and %s", sa.Dev, a, b)
+	}
+}
+
+func makeCandidate(t *testing.T, top string) (root, candidate string) {
+	t.Helper()
+	root = filepath.Join(top, "my proj")
+	candidate = filepath.Join(root, "node_modules")
+	if err := os.MkdirAll(filepath.Join(candidate, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(candidate, "pkg", "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, candidate
+}
+
+func prepareSticky(t *testing.T, top string) {
+	t.Helper()
+	shared := filepath.Join(top, ".Trash")
+	if err := os.Mkdir(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, os.ModeSticky|0o777); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func openMover(t *testing.T) Mover {
+	t.Helper()
+	m, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func assertMoved(t *testing.T, candidate, trash string) {
+	t.Helper()
+	if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+		t.Fatalf("the candidate is still at %s: %v", candidate, err)
+	}
+	got, err := os.ReadFile(filepath.Join(trash, "files", "node_modules", "pkg", "keep.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "keep\n" {
+		t.Fatalf("trashed bytes %q", got)
+	}
+}
+
+func assertRelativeInfo(t *testing.T, trash, rel string) {
+	t.Helper()
+	text := onlyInfo(t, filepath.Join(trash, "info"))
+	want := "Path=" + escape(rel) + "\n"
+	if !strings.Contains(text, "[Trash Info]\n") || !strings.Contains(text, want) {
+		t.Fatalf("info is %q, want %s", text, want)
+	}
+	if strings.Contains(text, "Path=/") {
+		t.Fatalf("info records an absolute path: %q", text)
+	}
+}
+
+func assertNotInDataTrash(t *testing.T, data string) {
+	t.Helper()
+	landed := filepath.Join(data, "Trash", "files", "node_modules")
+	if _, err := os.Lstat(landed); !os.IsNotExist(err) {
+		t.Fatalf("the home trash has the candidate: %v", err)
+	}
+}

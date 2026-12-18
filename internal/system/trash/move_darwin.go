@@ -133,6 +133,13 @@ func deviceOf(path string) (uint64, error) {
 	}
 }
 
+// refuseMount is the Linux check for a mount inside the tree.
+func refuseMount(string) error { return nil }
+
+// recordedPath is the path stored in the trash info. Linux records a path
+// relative to the top directory when the trash is on another file system.
+func recordedPath(_ Mover, abs, _, _ string) (string, error) { return abs, nil }
+
 func volumeRoot(path string, dev uint64) (string, error) {
 	cur := filepath.Clean(path)
 	for {

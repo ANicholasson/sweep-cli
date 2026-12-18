@@ -3,33 +3,271 @@
 package trash
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-// Open is the trash in $XDG_DATA_HOME/Trash, or in
-// $HOME/.local/share/Trash when XDG_DATA_HOME is unset. The directory is
-// created when a path is moved, not before.
+// errNoFileSystemTrash is the failure when this file system's own trash
+// cannot be used. The Candidate stays. It is not copied to the home trash.
+var errNoFileSystemTrash = errors.New("this file system has no trash, so nothing was moved; use --delete to remove it")
+
+// errHoldsMount is the failure when a mount point is inside the Candidate.
+// The tree stays, so emptying the trash cannot delete into that mount.
+var errHoldsMount = errors.New("the Candidate holds a mount point, so it was left in place")
+
+// Open is the user's trash. A Candidate on the same file system as the home
+// trash goes to $XDG_DATA_HOME/Trash, or to $HOME/.local/share/Trash when
+// XDG_DATA_HOME is unset or not absolute. A Candidate on another file system
+// goes to that file system's trash. The directory is created when a path is
+// moved, not before.
 func Open() (Mover, error) {
-	dir := os.Getenv("XDG_DATA_HOME")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Mover{}, err
-		}
-		dir = filepath.Join(home, ".local", "share")
+	dir, err := dataHome()
+	if err != nil {
+		return Mover{}, err
 	}
-	return In(filepath.Join(dir, "Trash")), nil
+	return Mover{home: dir}, nil
 }
 
-func (m Mover) locate(string, string) (string, error) {
-	if m.dir == "" {
+func dataHome() (string, error) {
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" && filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if home == "" {
 		return "", ErrUnavailable
 	}
-	return m.dir, nil
+	return filepath.Join(home, ".local", "share"), nil
+}
+
+func (m Mover) locate(abs, root string) (string, error) {
+	if m.dir != "" {
+		return m.dir, nil
+	}
+	if m.home == "" {
+		return "", ErrUnavailable
+	}
+	homeDev, err := deviceOf(m.home)
+	if err != nil {
+		return "", err
+	}
+	pathDev, err := deviceOf(abs)
+	if err != nil {
+		return "", err
+	}
+	if pathDev == homeDev {
+		return filepath.Join(m.home, "Trash"), nil
+	}
+	// The Root's spelling is resolved only above the Root, so a Link
+	// beneath it does not choose another file system's trash.
+	top, err := topDir(abs, root)
+	if err != nil {
+		return "", err
+	}
+	return topTrash(top)
+}
+
+func recordedPath(m Mover, abs, root, trash string) (string, error) {
+	if m.dir != "" || m.home == "" || trash == filepath.Join(m.home, "Trash") {
+		return abs, nil
+	}
+	top, err := topDir(abs, root)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := resolveAboveRoot(abs, root)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(top, resolved)
+	if err != nil || !relativeInside(rel) {
+		return "", errNoFileSystemTrash
+	}
+	return rel, nil
+}
+
+func relativeInside(rel string) bool {
+	if rel == "" || rel == "." || rel == ".." || filepath.IsAbs(rel) {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// topTrash is $topdir/.Trash/$uid when $topdir/.Trash is a directory with
+// the sticky bit set and is not a Link. Otherwise it is $topdir/.Trash-$uid.
+// A failure of the first, including a refusal to create the user directory,
+// falls through to the second. When neither can be used, the error says so.
+func topTrash(top string) (string, error) {
+	uid := strconv.Itoa(os.Getuid())
+	if sharedTrashOK(filepath.Join(top, ".Trash")) {
+		dir := filepath.Join(top, ".Trash", uid)
+		if err := ensureTrashDir(dir); err == nil {
+			return dir, nil
+		}
+	}
+	dir := filepath.Join(top, ".Trash-"+uid)
+	if err := ensureTrashDir(dir); err != nil {
+		return "", errNoFileSystemTrash
+	}
+	return dir, nil
+}
+
+func sharedTrashOK(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	return info.Mode()&os.ModeSticky != 0
+}
+
+func ensureTrashDir(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return os.Mkdir(path, 0o700)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("%s is not a trash directory", path)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Getuid()) {
+		return fmt.Errorf("%s is not a trash directory for this user", path)
+	}
+	return nil
+}
+
+// resolveAboveRoot resolves a Link above root, so the top directory is the
+// mount that holds the file. A Link at root or beneath it stays spelled.
+func resolveAboveRoot(path, root string) (string, error) {
+	path = filepath.Clean(path)
+	root = filepath.Clean(root)
+	if root != "" && contains(root, path) {
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return "", err
+		}
+		if rel == "." {
+			return resolved, nil
+		}
+		return filepath.Join(resolved, rel), nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		return path, nil
+	}
+	return resolved, nil
+}
+
+func topDir(path, root string) (string, error) {
+	resolved, err := resolveAboveRoot(path, root)
+	if err != nil {
+		return "", err
+	}
+	dev, err := deviceOf(resolved)
+	if err != nil {
+		return "", err
+	}
+	cur := filepath.Clean(resolved)
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cur, nil
+		}
+		parentDev, err := deviceOf(parent)
+		if err != nil {
+			return "", err
+		}
+		if parentDev != dev {
+			return cur, nil
+		}
+		cur = parent
+	}
+}
+
+func statDevice(path string) (uint64, error) {
+	var st syscall.Stat_t
+	if err := syscall.Lstat(path, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Dev), nil
+}
+
+func deviceOf(path string) (uint64, error) {
+	cur := filepath.Clean(path)
+	for {
+		dev, err := statDevice(cur)
+		if err == nil {
+			return dev, nil
+		}
+		if !os.IsNotExist(err) {
+			return 0, err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return 0, err
+		}
+		cur = parent
+	}
+}
+
+// refuseMount reports a mount inside path. Delete refuses to cross one,
+// and a rename of the tree would take the mount with it.
+func refuseMount(path string) error {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = syscall.Close(fd) }()
+	return walkMount(fd)
+}
+
+func walkMount(fd int) error {
+	names, err := namesOf(fd)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if name == "." || name == ".." {
+			continue
+		}
+		child, err := openChild(fd, name)
+		if err != nil {
+			if errors.Is(err, syscall.EXDEV) {
+				return errHoldsMount
+			}
+			if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
+				continue
+			}
+			return err
+		}
+		err = walkMount(child)
+		_ = syscall.Close(child)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func itemDirs(trash string) (string, string) {

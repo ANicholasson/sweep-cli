@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Mover moves paths into one trash directory and can put them back.
-// Move never deletes a path it was asked to move. In and Open make a Mover.
+// Mover moves paths into the trash and can put them back. In pins one
+// directory. Open picks the directory for the path. Move never deletes a
+// path it was asked to move.
 type Mover struct {
 	dir  string
 	home string
@@ -50,7 +51,14 @@ func (m Mover) moveRecorded(root, held, record string) error {
 		return err
 	}
 	recordAbs = filepath.Clean(recordAbs)
+	if err := refuseMount(heldAbs); err != nil {
+		return err
+	}
 	trash, err := m.locate(heldAbs, root)
+	if err != nil {
+		return err
+	}
+	recorded, err := recordedPath(m, recordAbs, root, trash)
 	if err != nil {
 		return err
 	}
@@ -61,7 +69,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err := os.MkdirAll(info, 0o700); err != nil {
 		return err
 	}
-	name, infoPath, err := place(recordAbs, files, info)
+	name, infoPath, err := place(recorded, files, info)
 	if err != nil {
 		return err
 	}
@@ -88,8 +96,12 @@ func (m Mover) Restore(root, path string) error {
 	if err != nil {
 		return err
 	}
+	recorded, err := recordedPath(m, abs, root, trash)
+	if err != nil {
+		return err
+	}
 	files, info := itemDirs(trash)
-	name, infoPath, err := find(abs, info)
+	name, infoPath, err := find(recorded, info)
 	if err != nil {
 		return err
 	}
