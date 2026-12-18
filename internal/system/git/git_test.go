@@ -193,6 +193,24 @@ func TestAWorkTreeRootDifferentFromTheGitDirectoryIsTracked(t *testing.T) {
 	}
 }
 
+func TestJunctionTargetsKeepUNCAndVolumePaths(t *testing.T) {
+	vol := `\\?\Volume{11111111-2222-3333-4444-555555555555}\repo`
+	got := map[string]string{
+		`\??\UNC\server\share\dir`: `\\server\share\dir`,
+		`\\?\UNC\server\share\dir`: `\\server\share\dir`,
+		`\??\C:\repo`:              `C:\repo`,
+		`\\?\C:\repo`:              `C:\repo`,
+		`\??\Volume{11111111-2222-3333-4444-555555555555}\repo`: vol,
+		vol:      vol,
+		`subdir`: `subdir`,
+	}
+	for in, want := range got {
+		if out := ntToDOS(in); out != want {
+			t.Errorf("ntToDOS(%q) = %q, want %q", in, out, want)
+		}
+	}
+}
+
 func TestAWorkTreeThatDoesNotContainThePathLeavesItUntracked(t *testing.T) {
 	top := t.TempDir()
 	outer := filepath.Join(top, "outer")
