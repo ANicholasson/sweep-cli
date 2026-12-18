@@ -619,7 +619,6 @@ func innermost(file string, repos []string) string {
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	keepCopies(t)
 	cmd := exec.Command("git", append([]string{
 		"-c", "maintenance.auto=false",
 		"-c", "gc.auto=0",
@@ -637,20 +636,6 @@ func git(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
-}
-
-func keepCopies(t *testing.T) {
-	t.Helper()
-	if copyDir != "" {
-		return
-	}
-	dir := t.TempDir()
-	copyDir = dir
-	t.Cleanup(func() {
-		if copyDir == dir {
-			copyDir = ""
-		}
-	})
 }
 
 func TestAnUnreadableDirectoryIsNotReclaimable(t *testing.T) {
@@ -676,30 +661,6 @@ func TestAnUnreadableDirectoryIsNotReclaimable(t *testing.T) {
 	}
 	if diff := mutation(before, stamp(t, repo)); diff != "" {
 		t.Errorf("the repository changed:\n%s", diff)
-	}
-}
-
-func TestAnIndexCopyIsDropped(t *testing.T) {
-	_, kept := oneWorktree(t)
-	var copies []string
-	local := Local{Drop: func(p string) error {
-		copies = append(copies, p)
-		return nil
-	}}
-	if !local.Reclaimable(kept) {
-		t.Fatal("kept is not reclaimable")
-	}
-	if len(copies) == 0 {
-		t.Fatal("the index copy was kept")
-	}
-	for _, p := range copies {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatalf("index copy: %v", err)
-		}
-		if !bytes.HasPrefix(data, []byte("DIRC")) {
-			t.Fatalf("index copy %s does not start with DIRC", p)
-		}
 	}
 }
 

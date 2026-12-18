@@ -19,9 +19,6 @@ import (
 type Local struct {
 	// Bin is the program to run. Empty runs git from PATH.
 	Bin string
-	// Drop removes a file this read created. The composition root sets it
-	// to the trash adapter, so the index copy does not stay behind.
-	Drop func(string) error
 }
 
 var _ safety.Git = Local{}
@@ -359,115 +356,16 @@ func (l Local) one(dir string, args ...string) (string, bool) {
 }
 
 func (l Local) run(dir string, args ...string) (stdout, stderr []byte, code int, err error) {
-	// The signal handler has dropped any copy and is ending the process.
-	// A git read here would use the repository's own index, and that read
-	// can refresh it.
-	if interrupted() {
-		return nil, nil, 1, errInterrupted
-	}
-	env := isolatedEnv()
-	if index, ok := l.indexPath(dir); ok {
-		if staged, release, ok := holdIndex(index, l.Drop); ok {
-			defer release()
-			env = append(env, "GIT_INDEX_FILE="+staged)
-		}
-	}
-	if interrupted() {
-		return nil, nil, 1, errInterrupted
-	}
-	return l.exec(dir, env, args...)
-}
-
-// indexPath is the index of dir. The read can refresh that file, so the
-// commands that follow use a copy and the repository's index stays as it was.
-func (l Local) indexPath(dir string) (string, bool) {
-	out, _, code, err := l.exec(dir, isolatedEnv(), "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil || code != 0 {
-		return "", false
-	}
-	path := strings.TrimSpace(string(out))
-	if path == "" || strings.Contains(path, "\n") {
-		return "", false
-	}
-	if _, err := os.Lstat(path); err != nil {
-		return "", false
-	}
-	return path, true
-}
-
-// copyDir is where the index copy is written. Empty uses the default
-// temporary directory. A test points it at a directory the test removes.
-var copyDir string
-
-func holdIndex(src string, drop func(string) error) (string, func(), bool) {
-	// The handler is installed before the copy exists, so an interrupt
-	// during this function waits until the copy is on the list and then
-	// drops it. The list stays locked through the writes so a drop cannot
-	// be followed by another write of the same name.
-	armInterrupt()
-	heldMu.Lock()
-	if dying {
-		heldMu.Unlock()
-		return "", nil, false
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		heldMu.Unlock()
-		return "", nil, false
-	}
-	f, err := os.CreateTemp(copyDir, "sweep-index-")
-	if err != nil {
-		heldMu.Unlock()
-		return "", nil, false
-	}
-	path := f.Name()
-	heldIndexes = append(heldIndexes, heldIndex{path: path, drop: drop})
-	release := func() { releaseIndex(path, drop) }
-	giveUp := func() (string, func(), bool) {
-		heldMu.Unlock()
-		release()
-		return "", nil, false
-	}
-	if err := f.Close(); err != nil {
-		return giveUp()
-	}
-	info, err := os.Lstat(src)
-	if err != nil {
-		return giveUp()
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return giveUp()
-	}
-	// Git compares a cache entry with the index file's mtime. A copy
-	// written now would be newer than every cached mtime, so a same-size
-	// edit that still matches the cached stat would look clean. The copy
-	// keeps the original mtime so that check still runs.
-	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-		return giveUp()
-	}
-	heldMu.Unlock()
-	return path, release, true
-}
-
-func (l Local) exec(dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
 	bin := l.Bin
 	if bin == "" {
 		bin = "git"
 	}
 	cmd := exec.Command(bin, append(readArgs(dir), args...)...)
-	cmd.Env = env
+	cmd.Env = isolatedEnv()
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	done, err := watchCommand(cmd)
-	if err != nil {
-		if errors.Is(err, errInterrupted) {
-			return nil, nil, 1, err
-		}
-		return nil, nil, 0, err
-	}
-	err = cmd.Wait()
-	commandDone(done)
+	err = cmd.Run()
 	if err == nil {
 		return out.Bytes(), errb.Bytes(), 0, nil
 	}
@@ -553,7 +451,8 @@ func gitEntry(dir string) (present, unreadable bool) {
 
 // readArgs is the git configuration for a read. Automatic maintenance
 // and packing take a lock under objects and then remove it, which changes
-// that directory. A read does not start them.
+// that directory. A read does not start them. Optional locks are off, so
+// a read does not refresh the index and uses the repository's own.
 func readArgs(dir string) []string {
 	return []string{
 		"-c", "core.fsmonitor=",
@@ -568,7 +467,8 @@ func readArgs(dir string) []string {
 // isolatedEnv drops every GIT_ variable and the caller's locale, then sets
 // the ones this read needs. A GIT_DIR from the environment would answer
 // about some other repository, and a config that turns on a file-system
-// monitor can make a read rewrite the index.
+// monitor can make a read rewrite the index. GIT_OPTIONAL_LOCKS is 0, the
+// same switch as --no-optional-locks.
 func isolatedEnv() []string {
 	overrides := []string{
 		"LC_ALL=C",
