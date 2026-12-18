@@ -30,12 +30,6 @@ func TestTwoBuildsAreIdentical(t *testing.T) {
 	}
 }
 
-func TestAnEmptySharedCacheLocationIsNotARoot(t *testing.T) {
-	if _, ok := cacheRoot(domain.InSharedCache{}); ok {
-		t.Error("an empty location is a Root, and a Scan does not add one")
-	}
-}
-
 func TestAnswerKeyMatchesTheFixture(t *testing.T) {
 	matchesAnswerKey(t, built(t))
 }
@@ -78,22 +72,16 @@ func matchesAnswerKey(t *testing.T, dir string) {
 	if len(key.Candidates) == 0 {
 		t.Error("the answer key lists no Candidate")
 	}
-	var wantCaches []string
-	for _, e := range ecosystems.All() {
-		for _, r := range e.Rules {
-			w, ok := r.Where.(domain.InSharedCache)
-			if !ok {
-				continue
-			}
-			loc := sharedLocation(w)
-			if loc == "" {
-				continue
-			}
-			wantCaches = append(wantCaches, "home/"+loc)
-		}
+	wantCaches := []string{
+		bunCachePath(),
+		cargoRegistryPath(),
+		modelCachePath(),
+		npmCachePath(),
+		pnpmStorePath(),
+		yarnCachePath(),
 	}
 	if !slices.Equal(key.SharedCaches, wantCaches) {
-		t.Errorf("shared_caches = %v, want the Shared cache Roots in the order a Scan prints them, %v", key.SharedCaches, wantCaches)
+		t.Errorf("shared_caches = %v, want the Fixture's Shared cache Roots %v", key.SharedCaches, wantCaches)
 	}
 	for _, p := range key.SharedCaches {
 		if !isDir(dir, p) {

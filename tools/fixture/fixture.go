@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
-	"github.com/ANicholasson/sweep-cli/internal/domain/ecosystems"
 )
 
 // entry is one file in the Fixture. Its path is slash-separated and relative
@@ -347,45 +346,17 @@ var key = answerKey{
 }
 
 // sharedCacheRoots lists the Shared cache Roots the Fixture builds, in the
-// order a Scan prints them. That order is the order ecosystems.All reports
-// each InSharedCache Rule. An empty location on this operating system is
-// left out, because a Scan does not add one.
+// order a Scan prints them. The paths are the Fixture's own, not the
+// Ecosystem rules, so a Scan that changes that order fails against this list.
+// A location this operating system does not have is absent from the list.
 func sharedCacheRoots() []string {
-	var roots []string
-	for _, e := range ecosystems.All() {
-		for _, r := range e.Rules {
-			w, ok := r.Where.(domain.InSharedCache)
-			if !ok {
-				continue
-			}
-			root, ok := cacheRoot(w)
-			if !ok {
-				continue
-			}
-			roots = append(roots, root)
-		}
-	}
-	return roots
-}
-
-// cacheRoot is the Fixture path of one Shared cache on this operating
-// system. The second result is false when this system has no location.
-func cacheRoot(w domain.InSharedCache) (string, bool) {
-	loc := cacheLocation(w)
-	if loc == "" {
-		return "", false
-	}
-	return "home/" + loc, true
-}
-
-func cacheLocation(w domain.InSharedCache) string {
-	switch runtime.GOOS {
-	case "windows":
-		return w.Windows
-	case "darwin":
-		return w.MacOS
-	default:
-		return w.Linux
+	return []string{
+		bunCachePath(),
+		cargoRegistryPath(),
+		modelCachePath(),
+		npmCachePath(),
+		pnpmStorePath(),
+		yarnCachePath(),
 	}
 }
 
