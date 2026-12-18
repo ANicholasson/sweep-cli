@@ -4,7 +4,9 @@ package main_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
@@ -14,7 +16,13 @@ func TestCleanUsesTheRecycleBinWhenTheTrashDirectoryIsUnset(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	b := build(t)
 	b.omitData = true
-	dir, key := b.buildFixture(t)
+	base := t.TempDir()
+	letter := substLetter(t, base)
+	if err := os.MkdirAll(filepath.Join(letter+`:\`, "$Recycle.Bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(letter+`:\`, "fixture")
+	key := b.readFixture(t, dir)
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
 	root := at(key.Root)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
@@ -105,4 +113,44 @@ func TestCleanUsesTheRecycleBinWhenTheTrashDirectoryIsUnset(t *testing.T) {
 			}
 		}
 	}
+}
+
+// substLetter mounts dir on a free drive letter. A Recycle Bin created on
+// that letter stays inside dir.
+func substLetter(t *testing.T, dir string) string {
+	t.Helper()
+	var lastOut []byte
+	var lastErr error
+	for range 8 {
+		letter := freeLetter(t)
+		out, err := exec.Command("subst", letter+":", dir).CombinedOutput()
+		if err == nil {
+			t.Cleanup(func() {
+				_ = exec.Command("subst", letter+":", "/d").Run()
+			})
+			return letter
+		}
+		lastOut, lastErr = out, err
+	}
+	if os.Getenv("CI") == "" {
+		t.Skipf("subst: %v: %s", lastErr, lastOut)
+	}
+	t.Fatalf("subst: %v: %s", lastErr, lastOut)
+	return ""
+}
+
+func freeLetter(t *testing.T) string {
+	t.Helper()
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("GetLogicalDrives")
+	mask, _, _ := proc.Call()
+	if mask == 0 {
+		t.Fatal("GetLogicalDrives returned no drives")
+	}
+	for letter := byte('Z'); letter >= 'D'; letter-- {
+		if mask&(1<<uint(letter-'A')) == 0 {
+			return string(letter)
+		}
+	}
+	t.Skip("no free drive letter")
+	return ""
 }

@@ -259,12 +259,30 @@ func TestBoundaries(t *testing.T) {
 			files: map[string]string{"internal/report/report.go": "package report\n\nfunc {\n"},
 			want:  []string{`internal/report/report.go:3:6: readable: does not parse (expected 'IDENT', found '{'), so no boundary can vouch for it`},
 		},
+
+		{
+			name: "a test names sudo",
+			files: map[string]string{
+				"internal/system/trash/delete_mount_test.go": "package trash\n\nimport \"os/exec\"\n\nfunc run() {\n\texec.Command(\"sudo\", \"-n\")\n}\n",
+			},
+			want: []string{`internal/system/trash/delete_mount_test.go:6:15: tests-name-no-sudo: names sudo`},
+		},
+		{
+			name:  "a test function is named sudo",
+			files: map[string]string{"cmd/sweep/mount_test.go": "package main\n\nfunc sudo() {}\n"},
+			want:  []string{`cmd/sweep/mount_test.go:3:6: tests-name-no-sudo: names sudo`},
+		},
+		{
+			name:  "a file that is not a test names sudo",
+			files: map[string]string{"internal/system/files/note.go": "package files\n\nconst name = \"sudo\"\n"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys := fstest.MapFS{
 				"go.mod":                         {Data: []byte("module example.com/sweep\n\ngo 1.27\n")},
 				"cmd/sweep/main.go":              {Data: []byte("package main\n\nfunc main() {}\n")},
+				"cmd/sweep/main_test.go":         {Data: []byte("package main\n")},
 				"internal/domain/doc.go":         {Data: []byte("package domain\n")},
 				"internal/system/files/files.go": {Data: []byte("package files\n")},
 			}

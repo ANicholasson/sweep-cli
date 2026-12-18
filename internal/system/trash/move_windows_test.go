@@ -218,7 +218,7 @@ func TestALongPathMovesIntoAPrivateTrash(t *testing.T) {
 
 func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	src := filepath.Join(dir, "keep.txt")
 	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, src); err != nil {
+	if err := moveIntoBin(t, dir, src); err != nil {
 		t.Fatal(err)
 	}
 	home, err := recycleBin(abs)
@@ -276,7 +276,7 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 
 func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	src := filepath.Join(dir, "keep.txt")
 	beforeBytes := []byte("keep\n")
 	if err := os.WriteFile(src, beforeBytes, 0o644); err != nil {
@@ -288,7 +288,7 @@ func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, src); err != nil {
+	if err := moveIntoBin(t, dir, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(src); !os.IsNotExist(err) {
@@ -322,7 +322,7 @@ func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 
 func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	a := filepath.Join(dir, "a", "note.txt")
 	b := filepath.Join(dir, "b", "note.txt")
 	if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
@@ -340,10 +340,10 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	putBack(t, dir, a)
 	putBack(t, dir, b)
 	aID, bID := mustID(t, a), mustID(t, b)
-	if err := bin(t).Move(dir, a); err != nil {
+	if err := moveIntoBin(t, dir, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, b); err != nil {
+	if err := moveIntoBin(t, dir, b); err != nil {
 		t.Fatal(err)
 	}
 	if err := bin(t).Restore(dir, a); err != nil {
@@ -364,7 +364,7 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 
 func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	folder := filepath.Join(dir, "dir")
 	child := filepath.Join(folder, "child.txt")
 	if err := os.Mkdir(folder, 0o755); err != nil {
@@ -376,7 +376,7 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	putBack(t, dir, folder)
 	before := mustID(t, folder)
 	childBefore := mustID(t, child)
-	if err := bin(t).Move(dir, folder); err != nil {
+	if err := moveIntoBin(t, dir, folder); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(folder); !os.IsNotExist(err) {
@@ -396,7 +396,7 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 
 func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	src := filepath.Join(dir, "keep.txt")
 	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -404,7 +404,7 @@ func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
 	before := mustID(t, src)
 	held := holdExclusive(t, src)
 	defer func() { _ = syscall.CloseHandle(held) }()
-	err := bin(t).Move(dir, src)
+	err := moveIntoBin(t, dir, src)
 	if err == nil {
 		t.Fatal("Move of a file that cannot be renamed returned no error")
 	}
@@ -419,7 +419,7 @@ func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
 
 func TestALongPathIsTrashedOrLeftInPlace(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
+	dir := ownVolume(t)
 	cur := dir
 	for len(cur) < 280 {
 		cur = filepath.Join(cur, "nested-name")
@@ -436,7 +436,7 @@ func TestALongPathIsTrashedOrLeftInPlace(t *testing.T) {
 	}
 	putBack(t, dir, src)
 	before := mustID(t, src)
-	err := bin(t).Move(dir, src)
+	err := moveIntoBin(t, dir, src)
 	if err != nil {
 		got, readErr := os.ReadFile(src)
 		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
@@ -469,17 +469,8 @@ func TestARemovableOrNetworkDriveHasNoRecycleBin(t *testing.T) {
 
 func TestAVolumeWithNoRecycleBinIsLeftInPlace(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	letter := freeDrive(t)
 	dir := t.TempDir()
-	if out, err := exec.Command("subst", letter+":", dir).CombinedOutput(); err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("subst %s: %v: %s", letter, err, out)
-		}
-		t.Fatalf("subst %s: %v: %s", letter, err, out)
-	}
-	t.Cleanup(func() {
-		_ = exec.Command("subst", letter+":", "/d").Run()
-	})
+	letter := substTemp(t, dir)
 	root := letter + `:\`
 	kind, err := driveType(root)
 	if err != nil {
@@ -498,7 +489,7 @@ func TestAVolumeWithNoRecycleBinIsLeftInPlace(t *testing.T) {
 	}
 	putBack(t, root, src)
 	before := mustID(t, src)
-	err = bin(t).Move(root, src)
+	err = moveIntoBin(t, root, src)
 	if err == nil {
 		t.Fatal("Move reported success on a volume with no Recycle Bin")
 	}
@@ -513,24 +504,18 @@ func TestAVolumeWithNoRecycleBinIsLeftInPlace(t *testing.T) {
 
 func TestAPathOnAnotherDriveIsTrashedOrLeftInPlace(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	letter := freeDrive(t)
 	dir := t.TempDir()
-	if out, err := exec.Command("subst", letter+":", dir).CombinedOutput(); err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("subst %s: %v: %s", letter, err, out)
-		}
-		t.Fatalf("subst %s: %v: %s", letter, err, out)
+	letter := substTemp(t, dir)
+	if err := os.MkdirAll(filepath.Join(letter+`:\`, "$Recycle.Bin"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = exec.Command("subst", letter+":", "/d").Run()
-	})
 	src := letter + `:\keep.txt`
 	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	putBack(t, letter+`:\`, src)
 	before := mustID(t, src)
-	err := bin(t).Move(letter+`:\`, src)
+	err := moveIntoBin(t, letter+`:\`, src)
 	if err != nil {
 		got, readErr := os.ReadFile(src)
 		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
@@ -548,6 +533,54 @@ func TestAPathOnAnotherDriveIsTrashedOrLeftInPlace(t *testing.T) {
 	if err != nil || string(got) != "keep\n" || mustID(t, src) != before {
 		t.Fatalf("restored %q, %v", got, err)
 	}
+}
+
+// ownVolume is a drive letter whose Recycle Bin is a directory this test
+// created. A file moved there stays inside the temporary directory the
+// drive letter names.
+func ownVolume(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	if err := os.MkdirAll(filepath.Join(letter+`:\`, "$Recycle.Bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return letter + `:\`
+}
+
+func substTemp(t *testing.T, dir string) string {
+	t.Helper()
+	var lastOut []byte
+	var lastErr error
+	for range 8 {
+		letter := freeDrive(t)
+		out, err := exec.Command("subst", letter+":", dir).CombinedOutput()
+		if err == nil {
+			t.Cleanup(func() {
+				_ = exec.Command("subst", letter+":", "/d").Run()
+			})
+			return letter
+		}
+		lastOut, lastErr = out, err
+	}
+	if os.Getenv("CI") == "" {
+		t.Skipf("subst: %v: %s", lastErr, lastOut)
+	}
+	t.Fatalf("subst: %v: %s", lastErr, lastOut)
+	return ""
+}
+
+// moveIntoBin moves path only when the Recycle Bin it would use is on the
+// same volume as root.
+func moveIntoBin(t *testing.T, root, path string) error {
+	t.Helper()
+	if where, err := recycleBin(path); err == nil {
+		vol := filepath.VolumeName(root)
+		if vol == "" || !strings.EqualFold(filepath.VolumeName(where), vol) {
+			t.Fatalf("recycle bin %s is not on %s", where, root)
+		}
+	}
+	return bin(t).Move(root, path)
 }
 
 func bin(t *testing.T) Mover {

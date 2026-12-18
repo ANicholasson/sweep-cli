@@ -496,24 +496,9 @@ func TestScanOfTheFixture(t *testing.T) {
 		if _, rows := readTable(t, table.stdout); len(rows) != len(out.Candidates) {
 			t.Errorf("the table has %d rows and the JSON %d Candidates", len(rows), len(out.Candidates))
 		}
-		df, err := exec.Command("docker", "system", "df", "--format", "{{json .}}").Output()
+		want, err := dockerImagesAndBuildCache([]byte(dockerStandInOutput))
 		if err != nil {
-			if out.DockerData.Size != nil {
-				t.Errorf("docker system df failed (%v) but the Scan gives a size", err)
-			}
-			switch out.DockerData.Mark {
-			case "docker is missing", "docker is not running", "docker did not answer":
-			default:
-				t.Errorf("mark = %q, want why Docker data was not read", out.DockerData.Mark)
-			}
-			if !strings.Contains(table.stdout, "\nDocker data  "+out.DockerData.Mark+"\n") {
-				t.Errorf("table is\n%s\nwant the Docker data line", table.stdout)
-			}
-			return
-		}
-		want, err := dockerImagesAndBuildCache(df)
-		if err != nil {
-			t.Fatalf("docker system df: %v\n%s", err, df)
+			t.Fatal(err)
 		}
 		if out.DockerData.Size == nil || *out.DockerData.Size != want || out.DockerData.Mark != "reported only" {
 			t.Errorf("dockerData = %+v, want size %d marked reported only", out.DockerData, want)
@@ -1095,8 +1080,7 @@ func TestAScanSaysWhenGitIsMissing(t *testing.T) {
 			t.Errorf("the Fixture changed during a Scan: %s", d)
 		}
 	})
-	pathDir := t.TempDir()
-	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+pathDir)
+	env := prependPath(without(b.commandEnv(t), "PATH", "Path", "path"), dockerStandIn(t))
 
 	got := b.runWith(t, dir, env, "scan", "--json", root)
 	if got.status != 1 || got.stderr != "" {

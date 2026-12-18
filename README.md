@@ -297,7 +297,8 @@ It stops at the first step that fails and exits non-zero:
    `internal/domain` does no IO, `internal/system/trash` is the only
    package that trashes or deletes anything, and `cmd/sweep` is the only
    package that imports an adapter from `internal/system`, so the report
-   and the interactive screen never import one. It reads every
+   and the interactive screen never import one. A test file also may not
+   name sudo, as an identifier or a string literal. It reads every
    Go file, so a file for another operating system is checked on yours.
 2. `gofmt -l .` lists no file, so every Go file is formatted.
 3. `go build ./...`

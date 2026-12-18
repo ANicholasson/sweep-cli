@@ -25,9 +25,15 @@ type binaries struct {
 	// data is the directory XDG_DATA_HOME points at, so a Clean's trash is
 	// there and never in the machine's own trash. Empty uses a fresh
 	// temporary directory. omitData leaves XDG_DATA_HOME unset, so Windows
-	// uses the Recycle Bin. A test that sets omitData restores what it moves.
+	// uses the Recycle Bin of the volume that holds the path. A test that
+	// sets omitData creates that bin inside a directory from the testing
+	// package.
 	data     string
 	omitData bool
+	// omitHome leaves the home directory unset. The configuration, cache
+	// and data directories are still set. On macOS the configuration
+	// directory is the home directory, so a test does not set this there.
+	omitHome bool
 	// pwd is the PWD a shell would export for the working directory. Empty
 	// leaves the environment's PWD. Set it when that directory is reached
 	// through a Link and the Plan should keep that spelling.
@@ -60,6 +66,11 @@ type answerKey struct {
 func (b binaries) buildFixture(t *testing.T) (string, answerKey) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "fixture")
+	return dir, b.readFixture(t, dir)
+}
+
+func (b binaries) readFixture(t *testing.T, dir string) answerKey {
+	t.Helper()
 	command(t, b.fixture, dir)
 	data, err := os.ReadFile(filepath.Join(dir, "answer-key.json"))
 	if err != nil {
@@ -72,7 +83,7 @@ func (b binaries) buildFixture(t *testing.T) (string, answerKey) {
 	if key.Version != 1 {
 		t.Fatalf("the Answer key is version %d, and these tests read version 1", key.Version)
 	}
-	return dir, key
+	return key
 }
 
 type ran struct {
@@ -263,17 +274,82 @@ func (b binaries) commandEnv(t *testing.T) []string {
 		ensureDarwinHome(t, dataHome)
 	}
 	home := b.home
-	if home == "" {
+	if home == "" && !b.omitHome {
 		home = configHome
 	}
 	env := pointUserDirs(os.Environ(), configHome, cacheHome, dataHome, home)
+	if b.omitHome {
+		env = without(env, "HOME", "USERPROFILE", "UserProfile", "HOMEDRIVE", "HomeDrive", "HOMEPATH", "HomePath")
+	}
 	if b.omitData {
 		env = without(env, "XDG_DATA_HOME")
 	}
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)
 	}
-	return env
+	return prependPath(env, dockerStandIn(t))
+}
+
+// dockerStandInOutput is the text the stand-in prints for docker system df.
+const dockerStandInOutput = "{\"Type\":\"Images\",\"Size\":\"1.5kB\"}\n" +
+	"{\"Type\":\"Containers\",\"Size\":\"1B\"}\n" +
+	"{\"Type\":\"Local Volumes\",\"Size\":\"0B\"}\n" +
+	"{\"Type\":\"Build Cache\",\"Size\":\"2MB\"}\n"
+
+// dockerStandIn is a directory whose docker answers system df and nothing
+// else. It is placed first on PATH so a test of the built binary does not
+// reach a Docker daemon.
+func dockerStandIn(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "answer.txt")
+	if err := os.WriteFile(out, []byte(dockerStandInOutput), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		script := "@echo off\r\n" +
+			"if not \"%1\"==\"system\" exit /b 2\r\n" +
+			"if not \"%2\"==\"df\" exit /b 2\r\n" +
+			"type \"" + out + "\"\r\n"
+		if err := os.WriteFile(filepath.Join(dir, "docker.cmd"), []byte(script), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" != system ] || [ \"$2\" != df ]; then\n" +
+		"\techo refusing >&2\n" +
+		"\texit 2\n" +
+		"fi\n" +
+		"cat \"" + out + "\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// prependPath puts dirs at the front of PATH and drops every other spelling
+// of that variable, so a later entry cannot hide the first.
+func prependPath(env []string, dirs ...string) []string {
+	var kept, rest []string
+	for _, v := range env {
+		name, value, ok := strings.Cut(v, "=")
+		if ok && (name == "PATH" || name == "Path" || name == "path") {
+			if value != "" {
+				rest = append(rest, value)
+			}
+			continue
+		}
+		kept = append(kept, v)
+	}
+	var parts []string
+	for _, dir := range dirs {
+		if dir != "" {
+			parts = append(parts, dir)
+		}
+	}
+	parts = append(parts, rest...)
+	return append(kept, "PATH="+strings.Join(parts, string(os.PathListSeparator)))
 }
 
 // userHomes is the configuration directory and the cache directory for one

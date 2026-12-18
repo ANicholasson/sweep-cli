@@ -108,9 +108,17 @@ func TestScanOffersNoFlagForDockerData(t *testing.T) {
 
 func TestScanFailsWhenStdoutCannotBeWritten(t *testing.T) {
 	var stderr strings.Builder
+	// HOME alone still reads a real configuration file when the
+	// configuration directory is set in the environment. The cache and
+	// data directories are temporary for the same reason.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 
 	status := run([]string{"scan", t.TempDir()}, nil, failingWriter{}, &stderr)
 

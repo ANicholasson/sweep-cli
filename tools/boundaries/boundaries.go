@@ -32,6 +32,11 @@ var boundaries = []boundary{
 		dir:  "internal/system",
 		by:   "cmd/sweep",
 	},
+	refusesName{
+		name: "tests-name-no-sudo",
+		why:  "a test that starts that program can run as root where the program needs no password",
+		word: "sudo",
+	},
 }
 
 type source struct {
@@ -39,6 +44,7 @@ type source struct {
 	test    bool
 	imports []imported
 	selects []selection
+	names   []named
 }
 
 type imported struct {
@@ -50,6 +56,11 @@ type imported struct {
 type selection struct {
 	pos  string
 	name string
+}
+
+type named struct {
+	pos  string
+	text string
 }
 
 type violation struct {
@@ -89,6 +100,10 @@ type importedOnlyBy struct {
 	name, why string
 	dir       string
 	by        string
+}
+
+type refusesName struct {
+	name, why, word string
 }
 
 func (b importsOnly) rule() (string, string) {
@@ -165,6 +180,22 @@ func (b importedOnlyBy) broken(module string, src source) []violation {
 }
 
 func (b importedOnlyBy) guarded() string { return b.dir }
+
+func (b refusesName) rule() (string, string) {
+	return b.name, fmt.Sprintf("No test file names %s, an identifier or a string literal, because %s.", b.word, b.why)
+}
+
+func (b refusesName) governs(src source) bool { return src.test }
+
+func (b refusesName) broken(_ string, src source) []violation {
+	var out []violation
+	for _, n := range src.names {
+		if n.text == b.word {
+			out = append(out, violation{n.pos, b.name, "names " + n.text})
+		}
+	}
+	return out
+}
 
 func check(fsys fs.FS, boundaries []boundary) ([]violation, error) {
 	module, err := modulePath(fsys)
@@ -251,8 +282,18 @@ func read(fsys fs.FS, p string) (source, []violation, error) {
 		})
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok {
-			src.selects = append(src.selects, selection{pos: at(sel.Sel.Pos()), name: sel.Sel.Name})
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			src.selects = append(src.selects, selection{pos: at(n.Sel.Pos()), name: n.Sel.Name})
+		case *ast.Ident:
+			src.names = append(src.names, named{at(n.Pos()), n.Name})
+		case *ast.BasicLit:
+			if n.Kind == token.STRING {
+				text, err := strconv.Unquote(n.Value)
+				if err == nil {
+					src.names = append(src.names, named{at(n.Pos()), text})
+				}
+			}
 		}
 		return true
 	})

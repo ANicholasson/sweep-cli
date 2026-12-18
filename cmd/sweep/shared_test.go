@@ -1,10 +1,7 @@
 package main_test
 
 import (
-	"bytes"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -285,7 +282,8 @@ func TestAHomeThatIsALinkListsTheNpmCache(t *testing.T) {
 	cache := cacheCandidate(t, dir, key)
 	link := filepath.Join(t.TempDir(), "home-link")
 	linkTo(t, real, link)
-	got := runWithHome(t, b, link, filepath.Join(dir, filepath.FromSlash(key.Root)))
+	b.home = link
+	got := b.run(t, dir, "scan", "--json", filepath.Join(dir, filepath.FromSlash(key.Root)))
 	if got.status != 0 || got.stderr != "" {
 		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
 	}
@@ -299,31 +297,6 @@ func TestAHomeThatIsALinkListsTheNpmCache(t *testing.T) {
 	if listedCache(t, out, cache) != 1 {
 		t.Fatalf("the npm cache is not listed once\n%s", got.stdout)
 	}
-}
-
-func runWithHome(t *testing.T, b binaries, home, root string) ran {
-	t.Helper()
-	cmd := exec.Command(b.sweep, "scan", "--json", root)
-	configHome := t.TempDir()
-	env := without(os.Environ(), "HOME", "USERPROFILE", "UserProfile", "HOMEDRIVE", "HomeDrive", "HOMEPATH", "HomePath")
-	env = append(env, "HOME="+home, "USERPROFILE="+home, "XDG_CONFIG_HOME="+configHome, "XDG_CACHE_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
-	if runtime.GOOS == "windows" {
-		env = windowsConfigEnv(env, configHome)
-		env = windowsCacheEnv(env, t.TempDir())
-	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	status := 0
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatal(err)
-		}
-		status = exit.ExitCode()
-	}
-	return ran{stdout.String(), stderr.String(), status}
 }
 
 func TestAScanRunsWhenTheHomeDirectoryIsUnknown(t *testing.T) {
@@ -342,30 +315,12 @@ func TestAScanRunsWhenTheHomeDirectoryIsUnknown(t *testing.T) {
 	if err := os.WriteFile(candidate, []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	configHome := t.TempDir()
-	cmd := exec.Command(b.sweep, "scan", "--json", top)
-	env := without(os.Environ(), "HOME", "USERPROFILE", "UserProfile", "HOMEDRIVE", "HomeDrive", "HOMEPATH", "HomePath")
-	env = append(env, "XDG_CONFIG_HOME="+configHome, "XDG_CACHE_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
-	if runtime.GOOS == "windows" {
-		env = windowsConfigEnv(env, configHome)
-		env = windowsCacheEnv(env, t.TempDir())
+	b.omitHome = true
+	got := b.run(t, top, "scan", "--json", top)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q, want the Scan of the given Root", got.status, got.stderr)
 	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	status := 0
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatal(err)
-		}
-		status = exit.ExitCode()
-	}
-	if status != 0 || stderr.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q, want the Scan of the given Root", status, stderr.String())
-	}
-	out := decode(t, ran{stdout: stdout.String()})
+	out := decode(t, got)
 	if len(out.Added) != 0 {
 		t.Errorf("added = %v, want none when the home directory is unknown", out.Added)
 	}
