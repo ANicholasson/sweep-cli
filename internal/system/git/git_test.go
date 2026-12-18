@@ -235,7 +235,7 @@ func TestSameTreeFindsASubdirectoryAlias(t *testing.T) {
 	}
 }
 
-func TestSameTreeReportsEveryName(t *testing.T) {
+func TestASymlinkIsNotAnotherNameOfTheDirectory(t *testing.T) {
 	root := t.TempDir()
 	app := filepath.Join(root, "app")
 	if err := os.MkdirAll(app, 0o755); err != nil {
@@ -248,13 +248,42 @@ func TestSameTreeReportsEveryName(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
+	git(t, root, "init", "-q", "-b", "main")
+	git(t, root, "add", "--", "link")
+	git(t, root, "commit", "-q", "-m", "Track the symlink")
 	via := filepath.Join(t.TempDir(), "via")
 	if err := os.Symlink(app, via); err != nil {
 		t.Fatal(err)
 	}
 	rels, inside, ok := sameTree(root, via)
-	if !ok || !inside || !slices.Contains(rels, "app") || !slices.Contains(rels, "link") {
-		t.Fatalf("rels = %q, inside = %v, ok = %v, want both app and link", rels, inside, ok)
+	if !ok || !inside || !slices.Contains(rels, "app") || slices.Contains(rels, "link") {
+		t.Fatalf("rels = %q, inside = %v, ok = %v, want app and not the symlink", rels, inside, ok)
+	}
+	hit, ok := (Local{}).anyListed(root, rels)
+	if !ok || hit {
+		t.Fatalf("listed = %v, ok = %v, want the symlink not to mark the directory tracked", hit, ok)
+	}
+}
+
+func TestABrokenSymlinkDoesNotFailTheSearch(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(root, "broken")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	via := filepath.Join(t.TempDir(), "via")
+	if err := os.Symlink(app, via); err != nil {
+		t.Fatal(err)
+	}
+	rels, inside, ok := sameTree(root, via)
+	if !ok || !inside || !slices.Contains(rels, "app") {
+		t.Fatalf("rels = %q, inside = %v, ok = %v, want app despite the broken symlink", rels, inside, ok)
 	}
 }
 

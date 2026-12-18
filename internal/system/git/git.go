@@ -361,13 +361,20 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 		if p != root && d.IsDir() && d.Name() == ".git" {
 			return fs.SkipDir
 		}
-		// Stat follows a junction or a symlink to a directory, so that
-		// name is asked as well as the directory it reaches.
-		info, err := os.Stat(p)
+		// A symlink is a file git can track. It is not another name of the
+		// directory it points at. A broken symlink is not that directory
+		// either, and it does not stop the search.
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return nil
 		}
 		for _, a := range ancs {
