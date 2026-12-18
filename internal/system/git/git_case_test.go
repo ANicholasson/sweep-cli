@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,13 +27,9 @@ func TestADifferentCaseIsTracked(t *testing.T) {
 	git(t, repo, "commit", "-q", "-m", "Track")
 	git(t, repo, "read-tree", "HEAD")
 	tmp := filepath.Join(repo, "target-tmp")
-	if err := os.Rename(dir, tmp); err != nil {
-		t.Fatal(err)
-	}
+	movePath(t, dir, tmp)
 	renamed := filepath.Join(repo, "target")
-	if err := os.Rename(tmp, renamed); err != nil {
-		t.Fatal(err)
-	}
+	movePath(t, tmp, renamed)
 	entries, err := os.ReadDir(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +54,19 @@ func TestADifferentCaseIsTracked(t *testing.T) {
 	}
 	if diff := mutation(before, stamp(t, repo)); diff != "" {
 		t.Errorf("the repository changed:\n%s", diff)
+	}
+}
+
+// movePath changes a directory's name on disk and leaves the git index
+// alone. Two steps are what makes a case-only change stick.
+func movePath(t *testing.T, from, to string) {
+	t.Helper()
+	name, args := "mv", []string{from, to}
+	if runtime.GOOS == "windows" {
+		name, args = "cmd", []string{"/c", "move", from, to}
+	}
+	if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+		t.Fatalf("move %s to %s: %v\n%s", from, to, err, out)
 	}
 }
 
