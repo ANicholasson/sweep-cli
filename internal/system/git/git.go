@@ -87,18 +87,47 @@ func (l Local) fileState(path string) safety.State {
 }
 
 func (l Local) ask(path string) safety.State {
+	state, top, ok := l.askNearest(path)
+	if !ok || state != safety.Untracked {
+		if !ok {
+			return safety.Unknown
+		}
+		return state
+	}
+	above, ok := l.reposAbove(top, path)
+	if !ok {
+		return safety.Unknown
+	}
+	if above {
+		return safety.Tracked
+	}
+	return safety.Untracked
+}
+
+// askNearest asks only the repository git answers from for path. It does
+// not ask a repository above that one. A linked worktree uses this for a
+// repository nested inside it, so the worktree's own tracked files do not
+// count as that nested repository's.
+func (l Local) askNearest(path string) (safety.State, string, bool) {
 	out, err := l.git(path, "ls-files", "-z")
 	if err != nil {
-		return notRepository(err, path)
+		return notRepository(err, path), "", true
 	}
 	top, skipped, ok := l.workTree(path)
 	if !ok || skipped {
-		return safety.Unknown
+		return safety.Unknown, "", false
 	}
 	if len(bytes.Trim(out, "\x00")) != 0 {
-		return safety.Tracked
+		return safety.Tracked, top, true
 	}
-	return l.beyondNearest(top, path)
+	folded, ok := l.caseTracked(top, path)
+	if !ok {
+		return safety.Unknown, top, false
+	}
+	if folded {
+		return safety.Tracked, top, true
+	}
+	return safety.Untracked, top, true
 }
 
 // beyondNearest asks the questions the nearest listing left open: a case
@@ -134,7 +163,9 @@ func (l Local) caseTracked(top, path string) (bool, bool) {
 }
 
 // reposAbove reports whether a repository above top tracks a file beneath
-// path. top is the work tree git already answered from.
+// path. top is the work tree git already answered from. The directory that
+// holds .git is not always that repository's work tree: core.worktree can
+// name another one, and the pathspec is relative to the work tree.
 func (l Local) reposAbove(top, path string) (bool, bool) {
 	dir := filepath.Clean(top)
 	for {
@@ -150,7 +181,11 @@ func (l Local) reposAbove(top, path string) (bool, bool) {
 		if !holds {
 			continue
 		}
-		tracked, ok := l.tracks(dir, path)
+		root, ok := l.toplevel(dir)
+		if !ok {
+			return false, false
+		}
+		tracked, ok := l.tracks(root, path)
 		if !ok {
 			return false, false
 		}
@@ -158,6 +193,24 @@ func (l Local) reposAbove(top, path string) (bool, bool) {
 			return true, true
 		}
 	}
+}
+
+// toplevel is the work tree of the repository at dir. dir holds the .git
+// entry. A failed rev-parse is not an answer.
+func (l Local) toplevel(dir string) (string, bool) {
+	out, err := l.git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", false
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" || strings.Contains(line, "\n") {
+		return "", false
+	}
+	top, err := filepath.EvalSymlinks(line)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Clean(top), true
 }
 
 func (l Local) tracks(repo, path string) (bool, bool) {
@@ -191,14 +244,47 @@ func relUnder(top, path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	rel, err := filepath.Rel(filepath.Clean(topReal), filepath.Clean(pathReal))
-	if err != nil {
+	return relWithin(filepath.Clean(topReal), filepath.Clean(pathReal), foldCase())
+}
+
+// relWithin is path relative to top, using slashes. On macOS and Windows a
+// component that differs only in case is the same component. A path that is
+// not under top is not a relative path.
+func relWithin(top, path string, fold bool) (string, bool) {
+	topVol, topParts := splitAbs(top)
+	pathVol, pathParts := splitAbs(path)
+	if !sameComponent(topVol, pathVol, fold) {
 		return "", false
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if len(pathParts) < len(topParts) {
 		return "", false
 	}
-	return filepath.ToSlash(rel), true
+	for i := range topParts {
+		if !sameComponent(topParts[i], pathParts[i], fold) {
+			return "", false
+		}
+	}
+	rest := pathParts[len(topParts):]
+	if len(rest) == 0 {
+		return ".", true
+	}
+	return strings.Join(rest, "/"), true
+}
+
+func splitAbs(p string) (vol string, parts []string) {
+	vol = filepath.VolumeName(p)
+	rest := strings.Trim(p[len(vol):], `/\`)
+	if rest == "" {
+		return vol, nil
+	}
+	return vol, strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || r == '\\' })
+}
+
+func sameComponent(a, b string, fold bool) bool {
+	if a == b {
+		return true
+	}
+	return fold && strings.EqualFold(a, b)
 }
 
 func foldCase() bool {
@@ -505,8 +591,10 @@ func sameFile(a, b string) bool {
 }
 
 // nested reports Tracked when a repository inside path, and not path
-// itself, holds a file git tracks. It reports Unknown when that question
-// fails. An empty State means no nested repository tracks a file.
+// itself, holds a file that repository tracks. A repository above that
+// one is not asked: its files are not this repository's. It reports
+// Unknown when that question fails. An empty State means no nested
+// repository tracks a file.
 func (l Local) nested(root string) (safety.State, error) {
 	var state safety.State
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -532,7 +620,7 @@ func (l Local) nested(root string) (safety.State, error) {
 		if !present {
 			return nil
 		}
-		switch l.ask(p) {
+		switch nearest, _, _ := l.askNearest(p); nearest {
 		case safety.Tracked:
 			state = safety.Tracked
 			return errStop

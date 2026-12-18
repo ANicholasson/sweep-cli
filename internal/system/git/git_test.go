@@ -165,6 +165,50 @@ func TestAnOuterRepositoryKeepsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestAWorkTreeRootDifferentFromTheGitDirectoryIsTracked(t *testing.T) {
+	top := t.TempDir()
+	place := filepath.Join(top, "gitplace")
+	wt := filepath.Join(place, "wt")
+	modules := filepath.Join(wt, "app", "node_modules", "x")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, place, "init", "-q", "-b", "main")
+	git(t, place, "config", "core.worktree", wt)
+	gitDir := filepath.Join(place, ".git")
+	git(t, wt, "--git-dir", gitDir, "add", "-f", "app")
+	git(t, wt, "--git-dir", gitDir, "commit", "-q", "-m", "Track")
+	git(t, filepath.Join(wt, "app"), "init", "-q", "-b", "main")
+
+	got := (Local{}).State(filepath.Join(wt, "app", "node_modules"))
+	if got != safety.Tracked {
+		t.Errorf("State = %v, want Tracked", got)
+	}
+}
+
+func TestRelWithinFoldsCase(t *testing.T) {
+	got, ok := relWithin("/repo/Target", "/repo/target/node_modules", true)
+	if !ok || got != "node_modules" {
+		t.Fatalf("rel = %q ok = %v, want node_modules", got, ok)
+	}
+	if _, ok := relWithin("/repo/Target", "/repo/other", true); ok {
+		t.Fatal("a different directory was inside the work tree")
+	}
+	if _, ok := relWithin("/repo/Target", "/repo/target/node_modules", false); ok {
+		t.Fatal("a case-sensitive comparison folded case")
+	}
+	got, ok = relWithin("/repo/Target", "/repo/target", true)
+	if !ok || got != "." {
+		t.Fatalf("rel = %q ok = %v, want .", got, ok)
+	}
+}
+
 func TestASkippedRepositoryStaysUnknownWhenAnOuterOneTracksThePath(t *testing.T) {
 	top := t.TempDir()
 	modules := filepath.Join(top, "outer", "app", "node_modules")
@@ -767,6 +811,32 @@ func TestANestedRepositoryKeepsTheWorktree(t *testing.T) {
 	}
 	if (Local{}).Reclaimable(kept) {
 		t.Fatal("a worktree that holds a nested repository is reclaimable")
+	}
+}
+
+func TestANestedRepositoryThatTracksNothingLeavesTheWorktreeReclaimable(t *testing.T) {
+	repo, kept := oneWorktree(t)
+	vendor := filepath.Join(kept, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vendor, "lib.txt"), []byte("lib\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, kept, "add", "--", "vendor/lib.txt")
+	git(t, kept, "commit", "-q", "-m", "lib")
+	git(t, kept, "read-tree", "HEAD")
+	git(t, vendor, "init", "-q", "-b", "main")
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.WriteFile(exclude, []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := stamp(t, repo)
+	if !(Local{}).Reclaimable(kept) {
+		t.Fatal("a worktree whose nested repository tracks nothing is not reclaimable")
+	}
+	if diff := mutation(before, stamp(t, repo)); diff != "" {
+		t.Errorf("the repository changed:\n%s", diff)
 	}
 }
 
