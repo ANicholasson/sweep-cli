@@ -30,7 +30,7 @@ Preconditions:
 
 ## Gotchas
 
-- The table has no row for `projects/tracked-app/node_modules`. That path is a Trap: git tracks files inside it. The ignored and untracked `node_modules` under `projects/tracked-app` are Candidates and do have rows.
+- The table has no row for `projects/tracked-app/node_modules` or `projects/tracked-app/inner-app/node_modules`. Both are Traps: git tracks files inside them, the second from the repository above `inner-app`. The ignored and untracked `node_modules` under `projects/tracked-app` are Candidates and do have rows.
 - Rows come Root by Root, and within a directory in order of name; don't assert row positions across Roots.
 - Human Sizes round to one decimal, so compare against `du` with the tolerance above, and use [Scan as JSON](./scan-json.md) for exact bytes.
 - The `Not read, so the list may be short and a Size may be low` section appears only when something is unreadable; drive it through [A Scan that cannot read everything](./scan-unreadable.md).

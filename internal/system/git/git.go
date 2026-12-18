@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
@@ -26,17 +27,24 @@ type Local struct {
 
 var _ safety.Git = Local{}
 
-// State runs git ls-files in path. An empty listing inside a work tree is
-// Untracked, except a file named .git, which is Unknown. A non-empty
-// listing is Tracked, and "not a git repository" is Outside when no
+// State reports whether any repository whose work tree contains path tracks
+// a file beneath it, not only the nearest one. An empty answer inside a
+// work tree is Untracked, except a file named .git, which is Unknown. A
+// non-empty answer is Tracked. "not a git repository" is Outside when no
 // directory from path upward holds a .git entry. A symlink on the way is
-// followed first, because that is the path git searches. A .git entry git
-// cannot read, including one git skipped to answer from a repository above
-// it, a missing program, and any other failure are Unknown.
+// followed first, because that is the path git searches. On macOS and
+// Windows a directory name is matched without regard to case, so an index
+// entry that differs only in case from the name on disk still counts.
 //
-// A repository nested inside path is a separate work tree. ls-files in path
-// does not list its tracked files, so State asks each nested repository
-// before it reports Outside or Untracked. A git failure there is Unknown.
+// A .git entry git cannot read, including one git skipped to answer from a
+// repository above it, a missing program, and any failed question are
+// Unknown. State only sees a repository a .git entry in the work tree
+// points at.
+//
+// A repository nested inside path is a separate work tree. The nearest
+// listing does not include its tracked files, so State asks each nested
+// repository before it reports Outside or Untracked. A git failure there
+// is Unknown.
 func (l Local) State(path string) safety.State {
 	if regularFile(path) {
 		return l.fileState(path)
@@ -64,33 +72,140 @@ func regularFile(path string) bool {
 func (l Local) fileState(path string) safety.State {
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	out, err := l.git(dir, "ls-files", "-z", "--", ":(literal)"+name)
-	if err == nil {
-		if l.skippedGit(dir) {
-			return safety.Unknown
-		}
-		if len(bytes.Trim(out, "\x00")) == 0 {
-			if name == ".git" {
-				return safety.Unknown
-			}
-			return safety.Untracked
-		}
+	if err != nil {
+		return notRepository(err, dir)
+	}
+	top, skipped, ok := l.workTree(dir)
+	if !ok || skipped {
+		return safety.Unknown
+	}
+	if len(bytes.Trim(out, "\x00")) != 0 {
 		return safety.Tracked
 	}
-	return notRepository(err, dir)
+	state := l.beyondNearest(top, path)
+	if state == safety.Untracked && name == ".git" {
+		return safety.Unknown
+	}
+	return state
 }
 
 func (l Local) ask(path string) safety.State {
 	out, err := l.git(path, "ls-files", "-z")
-	if err == nil {
-		if l.skippedGit(path) {
-			return safety.Unknown
-		}
-		if len(bytes.Trim(out, "\x00")) == 0 {
-			return safety.Untracked
-		}
+	if err != nil {
+		return notRepository(err, path)
+	}
+	top, skipped, ok := l.workTree(path)
+	if !ok || skipped {
+		return safety.Unknown
+	}
+	if len(bytes.Trim(out, "\x00")) != 0 {
 		return safety.Tracked
 	}
-	return notRepository(err, path)
+	return l.beyondNearest(top, path)
+}
+
+// beyondNearest asks the questions the nearest listing left open: a case
+// difference on macOS and Windows, and every repository above the one that
+// answered. A failed question is Unknown.
+func (l Local) beyondNearest(top, path string) safety.State {
+	folded, ok := l.caseTracked(top, path)
+	if !ok {
+		return safety.Unknown
+	}
+	if folded {
+		return safety.Tracked
+	}
+	above, ok := l.reposAbove(top, path)
+	if !ok {
+		return safety.Unknown
+	}
+	if above {
+		return safety.Tracked
+	}
+	return safety.Untracked
+}
+
+// caseTracked reports whether the index tracks path under a name that
+// differs only in case. git ls-files run inside the directory uses the
+// name on disk as a prefix and can miss that entry. Linux keeps the two
+// names apart, so the listing from inside the directory is the answer.
+func (l Local) caseTracked(top, path string) (bool, bool) {
+	if !foldCase() {
+		return false, true
+	}
+	return l.tracks(top, path)
+}
+
+// reposAbove reports whether a repository above top tracks a file beneath
+// path. top is the work tree git already answered from.
+func (l Local) reposAbove(top, path string) (bool, bool) {
+	dir := filepath.Clean(top)
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false, true
+		}
+		dir = parent
+		holds, unreadable := gitEntry(dir)
+		if unreadable {
+			return false, false
+		}
+		if !holds {
+			continue
+		}
+		tracked, ok := l.tracks(dir, path)
+		if !ok {
+			return false, false
+		}
+		if tracked {
+			return true, true
+		}
+	}
+}
+
+func (l Local) tracks(repo, path string) (bool, bool) {
+	rel, ok := relUnder(repo, path)
+	if !ok {
+		return false, false
+	}
+	var out []byte
+	var err error
+	if rel == "." {
+		out, err = l.git(repo, "ls-files", "-z")
+	} else {
+		spec := ":(literal)" + rel
+		if foldCase() {
+			spec = ":(literal,icase)" + rel
+		}
+		out, err = l.git(repo, "ls-files", "-z", "--", spec)
+	}
+	if err != nil {
+		return false, false
+	}
+	return len(bytes.Trim(out, "\x00")) != 0, true
+}
+
+func relUnder(top, path string) (string, bool) {
+	topReal, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return "", false
+	}
+	pathReal, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(filepath.Clean(topReal), filepath.Clean(pathReal))
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+func foldCase() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "ios" || runtime.GOOS == "windows"
 }
 
 func notRepository(err error, path string) safety.State {
@@ -115,35 +230,36 @@ func (l Local) git(dir string, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
-// skippedGit reports whether a .git entry below the work tree git answered
-// from is one git did not use. Git skips a .git it cannot read and answers
-// from a repository above it.
-func (l Local) skippedGit(path string) bool {
+// workTree is the work tree git answered from, and whether a .git entry
+// below that work tree is one git did not use. Git skips a .git it cannot
+// read and answers from a repository above it. A failed rev-parse is not
+// an answer: ok is false, and the caller reports Unknown.
+func (l Local) workTree(path string) (top string, skipped, ok bool) {
 	out, err := l.git(path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return false
+		return "", false, false
 	}
-	top, err := filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	top, err = filepath.EvalSymlinks(strings.TrimSpace(string(out)))
 	if err != nil {
-		return true
+		return "", true, true
 	}
 	dir, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return true
+		return "", true, true
 	}
 	dir = filepath.Clean(dir)
 	top = filepath.Clean(top)
 	for {
 		if samePath(dir, top) {
-			return false
+			return top, false, true
 		}
 		holds, unreadable := gitEntry(dir)
 		if unreadable || holds {
-			return true
+			return top, true, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return false
+			return top, false, true
 		}
 		dir = parent
 	}

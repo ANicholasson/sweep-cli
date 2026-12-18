@@ -12,7 +12,9 @@ const (
 	// Untracked means the path is inside a work tree and holds no file git
 	// tracks. The Git rule does not keep it.
 	Untracked
-	// Tracked means the path holds a file git tracks. The Git rule keeps it.
+	// Tracked means a repository whose work tree contains the path tracks a
+	// file beneath it, not only the nearest repository. The Git rule keeps
+	// the path.
 	Tracked
 	// Unknown means git is missing or failed, so there is no answer. The
 	// Git rule keeps the path.

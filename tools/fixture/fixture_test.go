@@ -383,11 +383,36 @@ func isDir(dir, p string) bool {
 
 func trackedFiles(t *testing.T, dir, p string) []string {
 	t.Helper()
-	out, err := git(filepath.Join(dir, filepath.FromSlash(p)), "ls-files")
-	if err != nil {
-		t.Fatal(err)
+	var found []string
+	cur := filepath.Join(dir, filepath.FromSlash(p))
+	root := filepath.Clean(dir)
+	for {
+		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
+			rel, err := filepath.Rel(cur, filepath.Join(dir, filepath.FromSlash(p)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out []byte
+			if rel == "." {
+				out, err = git(cur, "ls-files")
+			} else {
+				out, err = git(cur, "ls-files", "--", filepath.ToSlash(rel))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = append(found, strings.Fields(string(out))...)
+		}
+		if filepath.Clean(cur) == root {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
-	return strings.Fields(string(out))
+	return found
 }
 
 func hasPair(files []os.FileInfo) bool {
