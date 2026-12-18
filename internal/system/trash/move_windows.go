@@ -2,26 +2,25 @@
 
 package trash
 
-import (
-	"os"
-	"path/filepath"
-)
-
 // Mover moves a path into the Recycle Bin, or into dir when that is set.
 // Move never deletes a path it was asked to move. A path that cannot be
 // trashed stays where it was.
 type Mover struct {
-	dir string
+	dir   string
+	where string
 }
 
-// Open is the Recycle Bin. When XDG_DATA_HOME is set, Open uses
-// $XDG_DATA_HOME/Trash instead, so a test never writes the machine's
-// Recycle Bin. The directory is created when a path is moved, not before.
+// Open is the Recycle Bin. XDG_DATA_HOME does not change that. When
+// SWEEP_TRASH is set, Open uses that directory instead, so a test never
+// writes the machine's Recycle Bin. The directory is created when a path
+// is moved, not before.
 func Open() (Mover, error) {
-	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
-		return In(filepath.Join(dir, "Trash")), nil
+	var chosen Mover
+	if ok, err := applySweepTrash(&chosen); ok || err != nil {
+		return chosen, err
 	}
-	return Mover{}, nil
+	chosen.where = "the Recycle Bin"
+	return chosen, nil
 }
 
 // In moves paths into dir, the trash directory that holds files and info.

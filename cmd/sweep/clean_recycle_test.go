@@ -5,20 +5,24 @@ package main_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
 )
 
-func TestCleanUsesTheRecycleBinWhenTheTrashDirectoryIsUnset(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+func TestCleanReportsTheRecycleBinWhenXDGDataHomeIsSet(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	t.Setenv("SWEEP_TRASH", "")
 	b := build(t)
 	b.omitData = true
 	dir, key := b.buildFixture(t)
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
 	root := at(key.Root)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
-	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, root)
+	env := append(without(b.commandEnv(t), "XDG_DATA_HOME", "SWEEP_TRASH"), "XDG_DATA_HOME="+xdg)
+	dry := b.runWith(t, dir, env, "clean", "--dry-run", "--plan", planPath, root)
 	if dry.status != 0 || dry.stderr != "" {
 		t.Fatalf("dry run exit %d, stderr %q", dry.status, dry.stderr)
 	}
@@ -55,9 +59,15 @@ func TestCleanUsesTheRecycleBinWhenTheTrashDirectoryIsUnset(t *testing.T) {
 	}
 
 	before := listing(t, dir)
-	got := b.run(t, dir, "clean", "--plan", planPath)
+	got := b.runWith(t, dir, env, "clean", "--plan", planPath)
 	if got.status != 0 || got.stderr != "" {
 		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if !strings.Contains(got.stdout, "The Candidates went to the Recycle Bin.") {
+		t.Fatalf("stdout is\n%s\nwant the Recycle Bin", got.stdout)
+	}
+	if entries, err := os.ReadDir(xdg); err != nil || len(entries) != 0 {
+		t.Fatalf("XDG_DATA_HOME holds %v, %v", entries, err)
 	}
 	after := listing(t, dir)
 	for _, c := range planned.Candidates {

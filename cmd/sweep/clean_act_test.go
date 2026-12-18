@@ -42,6 +42,13 @@ func TestCleanOfASharedCacheRenamesItInsideItsRoot(t *testing.T) {
 	if got.status != 0 || got.stderr != "" {
 		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
 	}
+	trashDir, err := filepath.Abs(filepath.Join(b.data, "Trash"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got.stdout, "The Candidates went to "+trashDir+".") {
+		t.Errorf("stdout is\n%s\nwant the trash directory", got.stdout)
+	}
 	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
 		t.Fatalf("the cache is still in place: %v", err)
 	}
@@ -54,13 +61,7 @@ func TestCleanOfASharedCacheRenamesItInsideItsRoot(t *testing.T) {
 			t.Errorf("aside name %s is outside the Root", e.Name())
 		}
 	}
-	// On macOS the trash follows HOME. This test points HOME at the Fixture
-	// home, because that is where the Shared cache lives.
-	trashAt := b.data
-	if runtime.GOOS == "darwin" {
-		trashAt = b.home
-	}
-	landed := trashedCopy(t, trashAt, cache)
+	landed := trashedCopy(t, b.data, cache)
 	gotNote, err := os.ReadFile(filepath.Join(landed, "index-v5", "a"))
 	if err != nil || string(gotNote) != string(before) {
 		t.Errorf("the trashed cache is %q, %v", gotNote, err)
@@ -111,11 +112,7 @@ func TestCleanOfASharedCacheRestoresItsDirectoryMode(t *testing.T) {
 			t.Errorf("aside name %s is outside the Root", e.Name())
 		}
 	}
-	trashAt := b.data
-	if runtime.GOOS == "darwin" {
-		trashAt = b.home
-	}
-	landed := trashedCopy(t, trashAt, cache)
+	landed := trashedCopy(t, b.data, cache)
 	if held := directoryMode(t, landed); held != before {
 		t.Errorf("trashed directory mode is %#o, stat before the Clean reported %#o", held, before)
 	}
@@ -125,10 +122,12 @@ func TestCleanOfASharedCacheRestoresItsDirectoryMode(t *testing.T) {
 	}
 
 	trashDir := filepath.Join(b.data, "Trash")
-	if runtime.GOOS == "darwin" {
-		trashDir = filepath.Join(b.home, ".Trash")
+	t.Setenv("SWEEP_TRASH", trashDir)
+	mover, err := trash.Open()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := trash.In(trashDir).Restore(filepath.Dir(cache), cache); err != nil {
+	if err := mover.Restore(filepath.Dir(cache), cache); err != nil {
 		t.Fatal(err)
 	}
 	if after := directoryMode(t, cache); after != before {
@@ -559,24 +558,15 @@ func TestCleanLeavesACandidateTheTrashRefuses(t *testing.T) {
 	}
 	b := build(t)
 	dir, key := b.buildFixture(t)
+	blocker := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.data = blocker
 	if runtime.GOOS == "darwin" {
 		// HOME has to be a directory so the dry run can read the
-		// configuration. The trash itself is a file, so the move fails.
-		home := filepath.Join(dir, "trash-home")
-		if err := os.MkdirAll(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(home, ".Trash"), []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		b.config = home
-		b.data = home
-	} else {
-		blocker := filepath.Join(dir, "not-a-directory")
-		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		b.data = blocker
+		// configuration. The trash itself is the file.
+		b.config = t.TempDir()
 	}
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
 	planPath := filepath.Join(t.TempDir(), "plan.json")
@@ -843,10 +833,6 @@ func trashedCopy(t *testing.T, dataHome, original string) string {
 	t.Helper()
 	info := filepath.Join(dataHome, "Trash", "info")
 	files := filepath.Join(dataHome, "Trash", "files")
-	if runtime.GOOS == "darwin" {
-		info = filepath.Join(dataHome, ".Trash", ".info")
-		files = filepath.Join(dataHome, ".Trash")
-	}
 	entries, err := os.ReadDir(info)
 	if err != nil {
 		t.Fatal(err)

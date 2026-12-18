@@ -22,10 +22,11 @@ type binaries struct {
 	config         string
 	cache          string
 	home           string
-	// data is the directory XDG_DATA_HOME points at, so a Clean's trash is
-	// there and never in the machine's own trash. Empty uses a fresh
-	// temporary directory. omitData leaves XDG_DATA_HOME unset, so Windows
-	// uses the Recycle Bin. A test that sets omitData restores what it moves.
+	// data is the parent of the directory SWEEP_TRASH names, so a Clean's
+	// trash is there and never in the machine's own trash, on Linux, macOS
+	// and Windows. Empty uses a fresh temporary directory. omitData leaves
+	// SWEEP_TRASH unset, so Windows uses the Recycle Bin. A test that sets
+	// omitData restores what it moves.
 	data     string
 	omitData bool
 	// pwd is the PWD a shell would export for the working directory. Empty
@@ -268,7 +269,9 @@ func (b binaries) commandEnv(t *testing.T) []string {
 	}
 	env := pointUserDirs(os.Environ(), configHome, cacheHome, dataHome, home)
 	if b.omitData {
-		env = without(env, "XDG_DATA_HOME")
+		env = without(env, "XDG_DATA_HOME", "SWEEP_TRASH")
+	} else {
+		env = append(without(env, "SWEEP_TRASH"), "SWEEP_TRASH="+filepath.Join(dataHome, "Trash"))
 	}
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)

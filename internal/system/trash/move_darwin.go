@@ -11,11 +11,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Open is the user's Trash. A Candidate on the same volume as the home
+// Open is $SWEEP_TRASH when that is set, and otherwise the user's Trash.
+// SWEEP_TRASH is for tests. A Candidate on the same volume as the home
 // directory goes to $HOME/.Trash. A Candidate on another volume goes to
 // that volume's .Trashes directory for this user. The directory is
 // created when a path is moved, not before.
 func Open() (Mover, error) {
+	var chosen Mover
+	if ok, err := applySweepTrash(&chosen); ok || err != nil {
+		return chosen, err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Mover{}, err
@@ -36,7 +41,13 @@ func (m Mover) locate(abs, root string) (string, error) {
 	return volumeTrash(m.home, abs, root)
 }
 
-func itemDirs(trash string) (string, string) {
+// itemDirs is files and info when this Mover is $SWEEP_TRASH, the same
+// layout as Linux and Windows. The ordinary Trash keeps its own layout:
+// the file in the directory, and the info file in .info.
+func (m Mover) itemDirs(trash string) (string, string) {
+	if m.where != "" {
+		return filepath.Join(trash, "files"), filepath.Join(trash, "info")
+	}
 	return trash, filepath.Join(trash, ".info")
 }
 

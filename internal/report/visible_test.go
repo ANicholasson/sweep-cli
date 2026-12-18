@@ -83,7 +83,7 @@ func TestAControlCharacterIsShownAndTheJSONKeepsThePath(t *testing.T) {
 			Item: clean.Item{Path: project + "/stuck", Size: 1},
 			Err:  errors.New("open " + raw + "\nrefused"),
 		}},
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	assertShown(t, cleaned.String())

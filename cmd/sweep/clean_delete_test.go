@@ -287,9 +287,6 @@ func TestDeleteOnADryRunRemovesNothing(t *testing.T) {
 func assertTrashEmpty(t *testing.T, dataHome string) {
 	t.Helper()
 	dirs := []string{filepath.Join(dataHome, "Trash", "files"), filepath.Join(dataHome, "Trash", "info")}
-	if runtime.GOOS == "darwin" {
-		dirs = []string{filepath.Join(dataHome, ".Trash"), filepath.Join(dataHome, ".Trash", ".info")}
-	}
 	for _, d := range dirs {
 		entries, err := os.ReadDir(d)
 		if os.IsNotExist(err) {

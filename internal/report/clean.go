@@ -13,12 +13,13 @@ import (
 
 // Clean writes what a Clean did. A Trash lists each moved Candidate under
 // "Moved to trash" and says that space was moved to the trash, never
-// reclaimed. A Delete lists each removed Candidate under "Deleted" and
-// says that space was reclaimed. Each Skip is under "Skipped" with the
-// Safety rule that kept it, and each Candidate that could not be moved
-// or deleted is under "Failed". A control character in a path or an
-// error is written as a visible escape.
-func Clean(w io.Writer, result clean.Result) error {
+// reclaimed. where, when a Candidate was moved, names that place: the
+// directory SWEEP_TRASH set, or the Recycle Bin. A Delete lists each
+// removed Candidate under "Deleted" and says that space was reclaimed.
+// Each Skip is under "Skipped" with the Safety rule that kept it, and
+// each Candidate that could not be moved or deleted is under "Failed".
+// A control character in a path or an error is written as a visible escape.
+func Clean(w io.Writer, result clean.Result, where string) error {
 	var out bytes.Buffer
 	title, items, line := "Moved to trash", result.Trashed, "Moved to trash: %s\n"
 	if result.How == clean.ToDelete {
@@ -32,6 +33,9 @@ func Clean(w io.Writer, result clean.Result) error {
 	fmt.Fprintf(&out, line, amount(items))
 	fmt.Fprintf(&out, "Skipped %s\n", amount(sizesOfSkips(result.Skipped)))
 	fmt.Fprintf(&out, "Failed %s\n", amount(sizesOfFails(result.Failed)))
+	if result.How != clean.ToDelete && where != "" && len(result.Trashed) > 0 {
+		fmt.Fprintf(&out, "The Candidates went to %s.\n", visible.Text(where))
+	}
 	_, err := w.Write(out.Bytes())
 	return err
 }

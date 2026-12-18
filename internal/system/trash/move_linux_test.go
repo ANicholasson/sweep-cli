@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestTheLinuxTrashFollowsXDGDataHome(t *testing.T) {
+	t.Setenv("SWEEP_TRASH", "")
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	mover, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(xdg, "Trash")
+	if mover.dir != want {
+		t.Fatalf("trash = %q, want %s", mover.dir, want)
+	}
+	if mover.Where() != "" {
+		t.Fatalf("where = %q, want no extra line for the ordinary trash", mover.Where())
+	}
+}
+
 func TestTheTrashInfoNamesTheOriginalPath(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "keep me.txt")

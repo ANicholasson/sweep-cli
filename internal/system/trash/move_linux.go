@@ -10,10 +10,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Open is the trash in $XDG_DATA_HOME/Trash, or in
-// $HOME/.local/share/Trash when XDG_DATA_HOME is unset. The directory is
-// created when a path is moved, not before.
+// Open is the trash in $SWEEP_TRASH when that is set, and otherwise in
+// $XDG_DATA_HOME/Trash, or in $HOME/.local/share/Trash when XDG_DATA_HOME
+// is unset. SWEEP_TRASH is for tests. The directory is created when a
+// path is moved, not before.
 func Open() (Mover, error) {
+	var chosen Mover
+	if ok, err := applySweepTrash(&chosen); ok || err != nil {
+		return chosen, err
+	}
 	dir := os.Getenv("XDG_DATA_HOME")
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -32,7 +37,7 @@ func (m Mover) locate(string, string) (string, error) {
 	return m.dir, nil
 }
 
-func itemDirs(trash string) (string, string) {
+func (Mover) itemDirs(trash string) (string, string) {
 	return filepath.Join(trash, "files"), filepath.Join(trash, "info")
 }
 

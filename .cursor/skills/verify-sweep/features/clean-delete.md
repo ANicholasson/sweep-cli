@@ -25,9 +25,7 @@
 Preconditions:
 
 - Baseline preconditions from the [index](./README.md) hold.
-- On Linux, `XDG_DATA_HOME` is `$RUN/fixture/trash-home` for every Clean step, so a moved Candidate would be under `Trash/files`. `XDG_CONFIG_HOME` is `$RUN/scratch/config` and `XDG_CACHE_HOME` is `$RUN/scratch/cache`.
-- On Windows, `XDG_DATA_HOME` is the same directory. Set `AppData` to `$RUN/scratch/config` and `LocalAppData` to `$RUN/scratch/cache`.
-- On macOS, create `$RUN/fixture/trash-home` before the Clean and point `HOME` at it. The trash would be `$RUN/fixture/trash-home/.Trash`.
+- Create `$RUN/fixture/trash-home` and point `SWEEP_TRASH` at it for every Clean step, on Linux, macOS and Windows, so a moved Candidate would be under `files`. `XDG_CONFIG_HOME` is `$RUN/scratch/config` and `XDG_CACHE_HOME` is `$RUN/scratch/cache`. On Windows, set `AppData` to `$RUN/scratch/config` and `LocalAppData` to `$RUN/scratch/cache`. On macOS, `HOME` stays `$RUN/scratch/home` unless a step already pointed it inside the run. A Delete must not write `$RUN/fixture/trash-home`.
 - A Clean step is run on Linux, macOS and Windows.
 
 - **Default Plan.** Before the dry run, put a directory outside the Fixture and a Link to it at `projects/stale-app/node_modules/escape`, with a file `marker.txt` in that outside directory. Run `"$H" run "$RUN" clean-delete/dry -- clean --dry-run --plan "$RUN/scratch/plan.json" projects`. Exit status `0`, stderr empty. The Plan's paths are `projects/stale-app/node_modules` and `projects/stale-app/.yarn/cache`. Each Fingerprint `size` equals `"$H" du "$RUN"` of that path. Run `"$H" run "$RUN" clean-delete/delete -- clean --delete --plan "$RUN/scratch/plan.json"`. Exit status `0`, stderr empty. stdout starts `The removal is permanent.` and contains `Deleted` and `Reclaimed:` with the Size from `du`, and it does not contain `Moved to trash`. `projects/stale-app/node_modules` and `projects/stale-app/.yarn/cache` are gone. It is not under the trash. `marker.txt` still has the same bytes. Every other Candidate is still in place. Every Trap is still in place. `projects/stale-app/package.json` is still in place.
@@ -41,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- Point Linux and Windows `XDG_DATA_HOME` at `$RUN/fixture/trash-home`, Windows `AppData` at `$RUN/scratch/config`, and macOS `HOME` at `$RUN/fixture/trash-home`, the same as a Clean that moves. A Delete must not write that trash.
+- Point `SWEEP_TRASH` at `$RUN/fixture/trash-home` on Linux, macOS and Windows, and point Windows `AppData` at `$RUN/scratch/config`, the same as a Clean that moves. A Delete must not write that trash.
 - A Link added inside a Candidate before the dry run is part of the Fingerprint. Adding it after the dry run makes the Fingerprint rule skip that Candidate.
 - `delete = true` in the configuration file is an unknown key. That refusal is driven with [Configuration](./scan-configuration.md), not here.
 - Changing a Candidate, or adding a Link, changes the Fixture on purpose. The proof is that step's listing, not a later doctor.
