@@ -97,7 +97,17 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 			if keep {
 				return clean.PutLeft, nil
 			}
-			if restored || pathInfo != nil || nameExists(filepath.Join(home, filepath.Base(path))) {
+			// The tree was moved back, or it already sits beside the
+			// record under its own name. The original path merely
+			// existing is not a restore: an own-Root record can be
+			// written before the aside is created, and that Root is
+			// still there.
+			beside := filepath.Join(home, filepath.Base(path))
+			putBack := restored || (beside != path && nameExists(beside))
+			if !putBack && pathInfo != nil && !recordIn(path, dir) {
+				putBack = true
+			}
+			if putBack {
 				if err := dropRecord(rootAbs, dir, path); err != nil {
 					return 0, err
 				}
@@ -298,6 +308,13 @@ func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool)
 func nameExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// recordIn reports whether the record directory is the Candidate or inside it.
+func recordIn(path, dir string) bool {
+	path = filepath.Clean(path)
+	dir = filepath.Clean(dir)
+	return dir == path || strings.HasPrefix(dir, path+string(filepath.Separator))
 }
 
 // carriedAside reports whether dir, the record directory, sits inside a

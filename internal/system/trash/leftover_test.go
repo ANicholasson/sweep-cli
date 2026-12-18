@@ -598,6 +598,37 @@ func TestARestoredNestedTreeIsNotCleared(t *testing.T) {
 	}
 }
 
+func TestAnOwnRootRecordBeforeTheAsideIsNotRestored(t *testing.T) {
+	top := t.TempDir()
+	cache := filepath.Join(top, ".cache.aside.1")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	aside := filepath.Join(cache, ".cache.aside.1.aside.1")
+	if err := note(cache, cache, aside); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{top})
+	if err != nil || len(left) != 1 || left[0].Path != cache {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	result, err := (Mover{}).PutBack(top, left[0])
+	if err != nil || result != clean.PutCleared {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(cache, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the Root is %q, %v", got, err)
+	}
+	again, err := Read([]string{top})
+	if err != nil || len(again) != 0 {
+		t.Fatalf("the record stayed: %+v, %v", again, err)
+	}
+}
+
 func TestAGoneNestedAsideClearsTheRecord(t *testing.T) {
 	root := t.TempDir()
 	vendor := filepath.Join(root, "vendor")
