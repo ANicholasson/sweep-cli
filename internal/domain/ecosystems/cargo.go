@@ -11,6 +11,15 @@ func init() {
 				Reason: "cargo build writes it again from Cargo.toml.",
 				Where:  domain.InProject{Manifest: "Cargo.toml", Candidate: "target"},
 			},
+			{
+				Kind:   domain.Cache,
+				Reason: "cargo downloads again whatever a later build needs.",
+				Where: domain.InSharedCache{
+					Linux:   ".cargo/registry",
+					MacOS:   ".cargo/registry",
+					Windows: ".cargo/registry",
+				},
+			},
 		},
 	})
 }

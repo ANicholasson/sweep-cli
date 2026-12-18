@@ -127,7 +127,14 @@ Candidate of the bun Ecosystem, at `.bun/install/cache` inside the home
 directory on Linux, macOS, and Windows. sweep does not read
 `BUN_INSTALL_CACHE_DIR`, `BUN_INSTALL`, a bunfig `[install.cache]`
 directory, or `XDG_CACHE_HOME`. A `.bun/install/cache` outside the home
-directory is not a Candidate. The Hugging Face hub
+directory is not a Candidate. The cargo registry is one
+Candidate of the Cargo Ecosystem, at `.cargo/registry` inside the home
+directory on Linux, macOS, and Windows. sweep does not read
+`CARGO_HOME` or a registry path in Cargo config. The Candidate is
+the `registry` directory. `.cargo` itself, `.cargo/bin`, `.cargo/git`
+and `config.toml` are left in place. A `.cargo/registry` outside the
+home directory is not a Candidate. `target` beside `Cargo.toml` is
+unchanged. The Hugging Face hub
 at `.cache/huggingface/hub` inside the home directory is split, so each
 directory named `models--*` directly inside it is a Candidate of Kind
 Models. Any other entry there is not, and the hub

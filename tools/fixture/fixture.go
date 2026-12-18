@@ -209,6 +209,26 @@ func bunLookalike() []entry {
 	return []entry{{"projects/plain/.bun/install/cache/a.zip", file("synthetic bun cache\n")}}
 }
 
+func cargoRegistryPath() string {
+	return "home/.cargo/registry"
+}
+
+func cargoRegistry() []entry {
+	cache := cargoRegistryPath()
+	return []entry{
+		{cache + "/src/example/crate.tgz", file("synthetic cargo registry\n")},
+		{cache + "/src/example/crate-again.tgz", hardLink(cache + "/src/example/crate.tgz")},
+		{"home/.cargo/bin/cargo", file("left in place\n")},
+		{"home/.cargo/git/db/crate", file("left in place\n")},
+		{"home/.cargo/config.toml", file("[source.vendored]\ndirectory = \"vendor\"\n")},
+		{"home/.cargo/vendor/crate.tgz", file("named in config\n")},
+	}
+}
+
+func cargoLookalike() []entry {
+	return []entry{{"projects/plain/.cargo/registry/src/example/crate.tgz", file("synthetic cargo registry\n")}}
+}
+
 func yarnLookalike() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -302,6 +322,7 @@ var key = answerKey{
 		{Path: pnpmStorePath(), Kind: domain.Cache.String()},
 		{Path: yarnCachePath(), Kind: domain.Cache.String()},
 		{Path: bunCachePath(), Kind: domain.Cache.String()},
+		{Path: cargoRegistryPath(), Kind: domain.Cache.String()},
 		{Path: modelCachePath() + "/models--fake--one", Kind: domain.Models.String()},
 		{Path: modelCachePath() + "/models--fake--two", Kind: domain.Models.String()},
 	},
@@ -314,6 +335,7 @@ var key = answerKey{
 		{Path: "projects/plain/.yarn/cache", Reason: "No package.json sits beside .yarn, so it is not a Candidate."},
 		{Path: yarnLookalike(), Reason: "It only looks like the yarn cache, so it is not a Candidate."},
 		{Path: "projects/plain/.bun/install/cache", Reason: "It only looks like the bun cache, so it is not a Candidate."},
+		{Path: "projects/plain/.cargo/registry", Reason: "It only looks like the cargo registry, so it is not a Candidate."},
 		{Path: "projects/shifted-app/node_modules", Reason: "It is changed between the Plan and the Clean, so the Fingerprint rule keeps it."},
 		{Path: "projects/work-app/dirty", Reason: "It has an uncommitted change, so it is not a Candidate."},
 		{Path: "projects/work-app/loose", Reason: "It has an untracked file, so it is not a Candidate."},
@@ -389,7 +411,7 @@ func fill(dir string) error {
 			return err
 		}
 	}
-	for _, e := range slices.Concat(yarnLookalikeEntries(), bunLookalike(), npmCache(), modelCache(), pnpmStore(), yarnCache(), bunCache(), berryCache()) {
+	for _, e := range slices.Concat(yarnLookalikeEntries(), bunLookalike(), cargoLookalike(), npmCache(), modelCache(), pnpmStore(), yarnCache(), bunCache(), cargoRegistry(), berryCache()) {
 		if err := writeEntry(dir, e); err != nil {
 			return err
 		}
@@ -424,7 +446,7 @@ func stampAges(dir string) error {
 		return err
 	}
 	old := now.Add(-60 * 24 * time.Hour)
-	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath(), yarnCachePath(), bunCachePath()} {
+	for _, rel := range []string{npmCachePath(), modelCachePath(), pnpmStorePath(), yarnCachePath(), bunCachePath(), cargoRegistryPath()} {
 		if err := stampTree(filepath.Join(dir, filepath.FromSlash(rel)), old); err != nil {
 			return err
 		}
