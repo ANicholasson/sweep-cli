@@ -729,6 +729,33 @@ func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
 	}
 }
 
+func TestANarrowWithheldRowKeepsTheCandidateAndItsSize(t *testing.T) {
+	const width = 80
+	gap := strings.Repeat("a  ", 40)
+	candidate := "/work/" + gap + "kept"
+	ignore := "/keep/" + gap + "precious"
+	var buf bytes.Buffer
+	if err := report.Clean(&buf, clean.Result{
+		Withheld: []clean.Withheld{{
+			Item:   clean.Item{Path: candidate, Size: 2048},
+			Ignore: ignore,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
+	screen.ShowOutcome(buf.String())
+	page := screen.Page(width, 24)
+	assertColumns(t, page, width)
+	row := lineContaining(t, page, "kept")
+	if !strings.Contains(row, "2.0 KiB") || strings.Contains(row, gap) {
+		t.Fatalf("the Withheld row lost the Candidate or its Size:\n%s", row)
+	}
+	if strings.Contains(page, "precious") {
+		t.Fatalf("the Ignore path filled the row:\n%s", page)
+	}
+}
+
 func TestAMultibyteFailedPathStaysWhole(t *testing.T) {
 	const width = 80
 	gap := strings.Repeat("甲", 40)
