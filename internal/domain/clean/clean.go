@@ -33,10 +33,11 @@ import (
 // file, and a directory that holds a name are left alone. Release does not
 // follow a Link, and it does not touch a path outside root.
 //
-// RenameAside writes a Leftover record inside root before it renames, so a
-// stop leaves the original path and the aside path. Clear removes that
-// record. Records lists the records under root. PutBack puts a leftover
-// back at its original path, or leaves it when that path is already there.
+// RenameAside writes a Leftover record beside the Candidate, in the
+// directory that holds the aside name, before it renames, so a stop leaves
+// the original path and the aside path. Clear removes that record. Records
+// lists the records under root. PutBack puts a leftover back at its
+// original path, or leaves it when that path is already there.
 type Trash interface {
 	Move(root, path string) error
 	Restore(root, path string) error

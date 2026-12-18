@@ -8,11 +8,11 @@ A handle already open inside the Candidate can still change the moved tree after
 
 Clean renames the Candidate aside inside its Root, re-checks that moved tree, and then trashes or deletes it or moves it back. A Candidate that is its own Root is renamed to a name inside that Root.
 
-Before the rename, Clean writes a record inside the Root of the original path and the aside path, and syncs it. The record is removed once the Candidate is trashed, deleted, or back at its path. A stop at each step leaves:
+Before the rename, Clean writes a record beside the Candidate, in the directory that holds the aside name, of the original path and the aside path, and syncs it. That directory is the Candidate's parent, so a Root that is not writable can still record a Candidate beneath it, and a narrower Root that holds the aside name can read the record. A Candidate that is its own Root has the aside name inside it, so the record is written there. The record is removed once the Candidate is trashed, deleted, or back at its path. A stop at each step leaves:
 
 1. Before the record. The Candidate is at its path. There is no record.
 2. After the record and before the rename. The Candidate is at its path. The record names an aside path that is not there yet. The next Clean removes the record.
-3. After the rename and before the re-check. The Candidate is at the aside path and the record is left. A Candidate that is its own Root may have only some of its children in the aside directory. The record stays in the Root.
+3. After the rename and before the re-check. The Candidate is at the aside path and the record is left beside it. A Candidate that is its own Root may have only some of its children in the aside directory. The record stays in that Root.
 4. After the re-check and before the removal or the move back. The Candidate is still at the aside path and the record is left.
 5. After the move back and before the record is removed. The Candidate is at its path. The next Clean removes the record.
 6. After Trash and before the record is removed. The Candidate is in the trash. The next Clean removes the record.

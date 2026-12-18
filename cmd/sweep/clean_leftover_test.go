@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -43,9 +44,13 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
 	}
 
+	hold := filepath.Join(t.TempDir(), "hold")
+	if err := os.WriteFile(hold, []byte("hold\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(b.sweep, "clean", "--plan", plan)
 	cmd.Dir = dir
-	cmd.Env = b.commandEnv(t)
+	cmd.Env = append(b.commandEnv(t), "SWEEP_HOLD="+hold)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +87,11 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 	if !strings.Contains(scanned.stdout, modules) || !strings.Contains(scanned.stdout, aside) {
 		t.Fatalf("the Scan did not name the leftover:\n%s", scanned.stdout)
 	}
+	project := filepath.Dir(modules)
+	narrow := b.run(t, dir, "scan", "--no-shared-caches", project)
+	if narrow.status != 1 || !strings.Contains(narrow.stdout, modules) || !strings.Contains(narrow.stdout, aside) {
+		t.Fatalf("a Scan of the Project did not name the leftover: exit %d\n%s", narrow.status, narrow.stdout)
+	}
 
 	dryLeft := b.run(t, dir, "clean", "--dry-run", "--all", "--no-shared-caches", "--plan", filepath.Join(t.TempDir(), "again.json"), root)
 	if dryLeft.status != 1 || !strings.Contains(dryLeft.stdout, modules) || !strings.Contains(dryLeft.stdout, aside) {
@@ -94,6 +104,43 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 	}
 	if diff := contentDiff(before, contentListing(t, dir)); len(diff) > 0 {
 		t.Fatalf("the tree differs from before the first Clean:\n%s", strings.Join(diff, "\n"))
+	}
+}
+
+func TestACleanMovesACandidateWhenTheRootIsNotWritable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.data = filepath.Join(t.TempDir(), "trash")
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	root := at(key.Root)
+	var modules string
+	for _, c := range key.Candidates {
+		if c.Path == "projects/stale-app/node_modules" {
+			modules = at(c.Path)
+		}
+	}
+	if modules == "" {
+		t.Fatal("the Fixture has no projects/stale-app/node_modules")
+	}
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	dry := b.run(t, dir, "clean", "--dry-run", "--stale-days", "100000", "--no-shared-caches", "--plan", plan, "--pick", modules, root)
+	if dry.status != 0 || dry.stderr != "" {
+		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
+	}
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+
+	got := b.run(t, dir, "clean", "--plan", plan)
+	if got.status != 0 || got.stderr != "" {
+		t.Fatalf("exit %d, stderr %q\n%s", got.status, got.stderr, got.stdout)
+	}
+	if _, err := os.Lstat(modules); !os.IsNotExist(err) {
+		t.Fatalf("node_modules stayed: %v", err)
 	}
 }
 

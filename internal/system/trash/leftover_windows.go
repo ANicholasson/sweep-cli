@@ -37,8 +37,8 @@ func (d *recordDir) close() {
 	}
 }
 
-func openRecordDir(root string, create bool) (*recordDir, error) {
-	parent, err := openBeneath(root, root, destAccess)
+func openRecordDir(root, home string, create bool) (*recordDir, error) {
+	parent, err := openBeneath(home, root, destAccess)
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +61,9 @@ func openRecordDir(root string, create bool) (*recordDir, error) {
 		if rerr != nil {
 			return nil, rerr
 		}
-		return nil, fmt.Errorf("%s is a Link", filepath.Join(root, domain.RecordDir))
+		return nil, fmt.Errorf("%s is a Link", filepath.Join(home, domain.RecordDir))
 	}
-	return &recordDir{parent: parent, fd: fd, path: filepath.Join(root, domain.RecordDir), root: root}, nil
+	return &recordDir{parent: parent, fd: fd, path: filepath.Join(home, domain.RecordDir), root: root}, nil
 }
 
 func openRecordAt(root, dir string) (*recordDir, error) {
@@ -82,8 +82,8 @@ func openRecordAt(root, dir string) (*recordDir, error) {
 	return &recordDir{fd: fd, path: dir, root: root}, nil
 }
 
-func saveRecord(root, path, aside string) error {
-	d, err := openRecordDir(root, true)
+func saveRecord(root, home, path, aside string) error {
+	d, err := openRecordDir(root, home, true)
 	if err != nil {
 		return err
 	}

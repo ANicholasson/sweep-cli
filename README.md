@@ -228,9 +228,9 @@ cannot take is reported as a failure and left in place. sweep does not
 delete it, and the rest of the Plan continues.
 The summary lists what was moved to the trash, what was skipped and what
 failed. Space that was moved is not called reclaimed. Before the rename,
-the original path and the aside path are recorded inside the Root. The
-record is removed once the Candidate is trashed, deleted, or back at its
-path. A later Clean puts every leftover back before it does anything else,
+the original path and the aside path are recorded beside the Candidate,
+in the directory that holds the aside name. The record is removed once
+the Candidate is trashed, deleted, or back at its path. A later Clean puts every leftover back before it does anything else,
 and says so. It does not replace a path that is already there. A Candidate
 that is its own Root gets its children back. An interrupt from the keyboard
 finishes the Candidate in hand or moves it back, and the summary names the
@@ -277,8 +277,9 @@ sweep deletes files, so these rules are non-negotiable:
    root, and never touch a path outside the roots.
 3. A Clean renames the Candidate aside inside its Root and compares that
    moved tree with its Fingerprint. Before the rename it records the
-   original path and the aside path inside the Root. The record is removed
-   once the Candidate is trashed, deleted, or back at its path. A Candidate
+   original path and the aside path beside the Candidate, in the directory
+   that holds the aside name. The record is removed once the Candidate is
+   trashed, deleted, or back at its path. A Candidate
    that is its own Root is renamed to a name inside that Root. A Candidate
    whose renamed tree no longer matches the Plan is a Skip. A mismatch moves
    the Candidate back. A change to the original path after the rename is not

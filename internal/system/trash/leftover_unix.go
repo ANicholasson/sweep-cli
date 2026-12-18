@@ -33,8 +33,8 @@ func (d *recordDir) close() {
 	}
 }
 
-func openRecordDir(root string, create bool) (*recordDir, error) {
-	parent, err := openBeneath(root, root)
+func openRecordDir(root, home string, create bool) (*recordDir, error) {
+	parent, err := openBeneath(home, root)
 	if err != nil {
 		return nil, err
 	}
@@ -53,11 +53,11 @@ func openRecordDir(root string, create bool) (*recordDir, error) {
 	if err != nil {
 		_ = syscall.Close(parent)
 		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
-			return nil, fmt.Errorf("%s is a Link", filepath.Join(root, domain.RecordDir))
+			return nil, fmt.Errorf("%s is a Link", filepath.Join(home, domain.RecordDir))
 		}
 		return nil, err
 	}
-	return &recordDir{parent: parent, fd: fd, path: filepath.Join(root, domain.RecordDir)}, nil
+	return &recordDir{parent: parent, fd: fd, path: filepath.Join(home, domain.RecordDir)}, nil
 }
 
 func openRecordAt(root, dir string) (*recordDir, error) {
@@ -68,8 +68,8 @@ func openRecordAt(root, dir string) (*recordDir, error) {
 	return &recordDir{parent: -1, fd: fd, path: dir}, nil
 }
 
-func saveRecord(root, path, aside string) error {
-	d, err := openRecordDir(root, true)
+func saveRecord(root, home, path, aside string) error {
+	d, err := openRecordDir(root, home, true)
 	if err != nil {
 		return err
 	}

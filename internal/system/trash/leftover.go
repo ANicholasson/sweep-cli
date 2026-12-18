@@ -44,7 +44,7 @@ func (Mover) Clear(root, path string) error {
 	if err != nil {
 		return err
 	}
-	return dropRecord(root, filepath.Join(root, domain.RecordDir), path)
+	return clearRecord(root, path)
 }
 
 // PutBack puts item back at its original path. Both paths must sit beneath
@@ -67,7 +67,7 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	}
 	dir := item.Dir
 	if dir == "" {
-		dir = filepath.Join(rootAbs, domain.RecordDir)
+		dir = filepath.Join(filepath.Dir(aside), domain.RecordDir)
 	}
 	if err := beneathRoot(rootAbs, dir); err != nil {
 		return 0, err
@@ -111,28 +111,65 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	return clean.PutRestored, nil
 }
 
-// note writes a durable record of path and aside inside root before a rename.
-// A record that already names a different aside for path is left in place.
+// note writes a durable record of path and aside in the directory that holds
+// the aside name, before a rename. That directory is the Candidate's parent,
+// so every Root that holds the aside name also holds the record. A record
+// that already names a different aside for path is left in place.
 func note(root, path, aside string) error {
-	return saveRecord(root, path, aside)
+	home := filepath.Dir(aside)
+	if err := beneathRoot(root, home); err != nil {
+		return err
+	}
+	return saveRecord(root, home, path, aside)
 }
 
-// forget removes the record for path from the Root's own record directory.
+// forget removes the record for path. The record sits beside the Candidate
+// or, when the Candidate is its own Root, inside that Root.
 func forget(root, path string) error {
-	return dropRecord(root, filepath.Join(root, domain.RecordDir), path)
+	return clearRecord(root, path)
 }
 
-// forgetEither removes a record named by any of paths from the Root's own
-// record directory. An error leaves the record for the next Clean.
+// forgetEither removes a record named by any of paths. An error leaves the
+// record for the next Clean.
 func forgetEither(root string, paths ...string) {
 	rootAbs, err := absClean(root)
 	if err != nil {
 		return
 	}
-	dir := filepath.Join(rootAbs, domain.RecordDir)
 	for _, p := range paths {
-		_ = dropRecord(rootAbs, dir, p)
+		_ = clearRecord(rootAbs, p)
 	}
+}
+
+// clearRecord removes a record for path from the directory beside path and,
+// when path is still a directory, from inside it.
+func clearRecord(root, path string) error {
+	var err error
+	seen := map[string]bool{}
+	for _, home := range recordHomes(root, path) {
+		dir := filepath.Join(home, domain.RecordDir)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if dropErr := dropRecord(root, dir, path); dropErr != nil {
+			err = errors.Join(err, dropErr)
+		}
+	}
+	return err
+}
+
+func recordHomes(root, path string) []string {
+	var homes []string
+	parent := filepath.Dir(path)
+	if beneathRoot(root, parent) == nil {
+		homes = append(homes, parent)
+	}
+	info, statErr := os.Lstat(path)
+	if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && beneathRoot(root, path) == nil {
+		homes = append(homes, path)
+	}
+	return homes
 }
 
 // beneathRoot reports whether path is path or beneath root, and whether

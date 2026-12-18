@@ -270,6 +270,7 @@ func (b binaries) commandEnv(t *testing.T) []string {
 	if b.omitData {
 		env = without(env, "XDG_DATA_HOME")
 	}
+	env = without(env, "SWEEP_HOLD")
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)
 	}

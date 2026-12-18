@@ -373,6 +373,63 @@ func otherLivePID(t *testing.T) int {
 	return 0
 }
 
+func TestANarrowerRootSeesTheRecordBesideTheCandidate(t *testing.T) {
+	tree := t.TempDir()
+	app := filepath.Join(tree, "app")
+	src := filepath.Join(app, "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := (Mover{}).RenameAside(tree, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(tree, domain.RecordDir)); !os.IsNotExist(err) {
+		t.Fatalf("the record was written in the broader Root: %v", err)
+	}
+	left, err := Read([]string{app})
+	if err != nil || len(left) != 1 || left[0].Path != src || left[0].Aside != held {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	if left[0].Dir != filepath.Join(app, domain.RecordDir) {
+		t.Fatalf("record directory %s", left[0].Dir)
+	}
+}
+
+func TestRenameAsideWhenTheRootIsNotWritable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("only an account that is not root can be refused a directory by its mode")
+	}
+	root := t.TempDir()
+	app := filepath.Join(root, "app")
+	src := filepath.Join(app, "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(held, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Fatalf("node_modules stayed: %v", err)
+	}
+}
+
 func TestADifferentAsideIsNotForgotten(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "node_modules")

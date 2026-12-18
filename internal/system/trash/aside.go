@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
@@ -96,6 +97,7 @@ func renameAside(root, path string) (string, error) {
 		}
 		err := moveNew(abs, rootAbs, dest, rootAbs)
 		if err == nil {
+			holdWhile()
 			return dest, nil
 		}
 		_ = forget(rootAbs, path)
@@ -105,6 +107,23 @@ func renameAside(root, path string) (string, error) {
 		}
 	}
 	return "", last
+}
+
+// holdWhile waits while the file named by SWEEP_HOLD exists. A test sets
+// that file so a kill lands after the aside name exists and before the
+// Clean goes on to trash or delete.
+func holdWhile() {
+	name := os.Getenv("SWEEP_HOLD")
+	if name == "" {
+		return
+	}
+	for {
+		_, err := os.Lstat(name)
+		if err != nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func insideParent(root, path string) bool {
@@ -164,6 +183,7 @@ func renameInside(root, path string) (string, error) {
 			_ = forget(root, path)
 			return "", err
 		}
+		holdWhile()
 		return dest, nil
 	}
 	return "", fs.ErrExist
