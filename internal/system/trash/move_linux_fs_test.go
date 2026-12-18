@@ -621,6 +621,45 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		}
 	})
 
+	t.Run("restore uses the fallback when the shared directory cannot be created", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		shared := filepath.Join(top, ".Trash")
+		if err := os.Mkdir(shared, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("tmpfs", shared, "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(shared, unix.MNT_DETACH) })
+		if err := os.Chmod(shared, os.ModeSticky|0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("", shared, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+			t.Fatal(err)
+		}
+		m := openMover(t)
+		if err := m.Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		got, err := os.ReadFile(filepath.Join(fallback, "files", "node_modules", "pkg", "keep.txt"))
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("move did not use the fallback: %q, %v", got, err)
+		}
+		if _, err := os.Lstat(filepath.Join(shared, strconv.Itoa(os.Getuid()))); !os.IsNotExist(err) {
+			t.Fatalf("the shared user directory was created: %v", err)
+		}
+		if err := m.Restore(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		got, err = os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("restored bytes %q, %v", got, err)
+		}
+	})
+
 	t.Run("restore does not revive an older fallback", func(t *testing.T) {
 		top := mountTmpfs(t)
 		requireOtherDevice(t, data, top)

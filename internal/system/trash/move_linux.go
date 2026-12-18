@@ -120,9 +120,11 @@ func pickTopTrash(top, record, root string, create bool) (string, error) {
 		if !create && trashUsable(shared) {
 			return shared, nil
 		}
-		// A move would create this directory and use it. If it is gone,
-		// the latest item went with it. An older fallback entry stays put.
-		if !create && !exists(shared) {
+		// The shared directory is missing. A move creates it when the
+		// parent can take a new name, so the latest item lived there and
+		// was removed with it. When the parent cannot take a name, the
+		// move used the fallback, and that is where the item is.
+		if !create && !exists(shared) && canCreate(filepath.Dir(shared)) {
 			return "", fmt.Errorf("%s is not in the trash", record)
 		}
 	}
@@ -162,6 +164,10 @@ func ownedRealDir(path string) bool {
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Getuid())
+}
+
+func canCreate(dir string) bool {
+	return unix.Access(dir, unix.W_OK) == nil
 }
 
 func realDir(path string) bool {
