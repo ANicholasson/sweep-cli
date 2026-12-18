@@ -218,8 +218,9 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 	if !ok {
 		return false, false
 	}
-	// A work tree that does not contain the path cannot track it. That is
-	// an answer, not a failed question.
+	// A work tree that does not contain the path cannot track it. The
+	// directory decides that, not a spelling of its path. A spelling that
+	// does not match is not an answer that the path is untracked.
 	if !inside {
 		return false, true
 	}
@@ -249,8 +250,52 @@ func relUnder(top, path string) (rel string, inside, ok bool) {
 	if err != nil {
 		return "", false, false
 	}
-	rel, inside = relWithin(filepath.Clean(topReal), filepath.Clean(pathReal), foldCase())
-	return rel, inside, true
+	topReal = filepath.Clean(topReal)
+	pathReal = filepath.Clean(pathReal)
+	if rel, ok := relWithin(topReal, pathReal, foldCase()); ok {
+		return rel, true, true
+	}
+	// EvalSymlinks does not give every name of one directory the same
+	// spelling. The directory itself still decides.
+	return sameTree(topReal, pathReal)
+}
+
+// sameTree reports whether path is the work tree root or a directory inside
+// it, by the directory rather than its spelling. The relative path uses the
+// names on the way from the root to path. Reaching the top of the file
+// system without that directory means path is outside the work tree.
+func sameTree(root, path string) (string, bool, bool) {
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return "", false, false
+	}
+	var up []string
+	dir := path
+	for {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", false, false
+		}
+		if os.SameFile(info, rootInfo) {
+			return fromRoot(up), true, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false, true
+		}
+		up = append(up, filepath.Base(dir))
+		dir = parent
+	}
+}
+
+func fromRoot(up []string) string {
+	if len(up) == 0 {
+		return "."
+	}
+	for i, j := 0, len(up)-1; i < j; i, j = i+1, j-1 {
+		up[i], up[j] = up[j], up[i]
+	}
+	return strings.Join(up, "/")
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
