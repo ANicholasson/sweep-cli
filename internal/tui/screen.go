@@ -661,8 +661,10 @@ func clipPath(prefix, path string, cols int) string {
 	if columns(path) <= room {
 		return prefix + path
 	}
+	// One to three columns cannot hold "..." and any of the path. The end
+	// is what tells two paths apart, so those columns show the end.
 	if room <= 3 {
-		return prefix + prefixColumns(path, room)
+		return prefix + suffixColumns(path, room)
 	}
 	return prefix + "..." + suffixColumns(path, room-3)
 }
@@ -677,6 +679,9 @@ func clip(s string, cols int) string {
 		return ""
 	}
 	if cols <= 3 {
+		if pathLine(s) {
+			return suffixColumns(s, cols)
+		}
 		return prefixColumns(s, cols)
 	}
 	if !pathLine(s) {

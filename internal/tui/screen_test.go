@@ -693,6 +693,24 @@ func TestWideRowsFitTheWidthAndKeepTheEnd(t *testing.T) {
 	}
 }
 
+func TestATightPathKeepsItsEnd(t *testing.T) {
+	const width = 54
+	stem := strings.Repeat("n", 40)
+	one := candidate("/work", "/work/"+stem+"aa", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	two := candidate("/work", "/work/"+stem+"zz", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)
+	screen := tui.New(scan.Result{Candidates: []domain.Candidate{one, two}, DockerData: domain.Reported(0)})
+	page := screen.Page(width, 30)
+	assertColumns(t, page, width)
+	row := lineContaining(t, page, "aa")
+	other := lineContaining(t, page, "zz")
+	if strings.Contains(row, stem) || strings.Contains(other, stem) {
+		t.Fatalf("a tight path kept its start:\n%s", page)
+	}
+	if !strings.Contains(row, "1.0 KiB") || !strings.Contains(row, "Dependencies") || !strings.Contains(other, "1.0 KiB") {
+		t.Fatalf("a tight path dropped the Size or the Kind:\n%s", page)
+	}
+}
+
 func TestTheScreenDoesNotSendAControlCharacter(t *testing.T) {
 	const raw = "\x1b[2J"
 	project := "/work/" + raw
