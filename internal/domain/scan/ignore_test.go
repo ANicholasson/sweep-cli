@@ -48,6 +48,19 @@ func TestWithheldByFollowsALinkWhenTheSpellingMisses(t *testing.T) {
 	}
 }
 
+func TestARelativePathCoversNothing(t *testing.T) {
+	files := sweeptest.NewFiles(nil)
+	if got, ok := scan.WithheldBy(files, "app/node_modules", []string{"app/node_modules"}); ok {
+		t.Fatalf("withheld by %s", got)
+	}
+	if got, ok := scan.WithheldBy(files, sweeptest.Top+"/app/node_modules", []string{"node_modules"}); ok {
+		t.Fatalf("withheld by %s", got)
+	}
+	if got, ok := scan.InsideIgnore(files, "app/plan.json", []string{sweeptest.Top + "/app"}); ok {
+		t.Fatalf("inside %s", got)
+	}
+}
+
 func TestInsideIgnoreDoesNotMatchAPathThatOnlyHoldsOne(t *testing.T) {
 	files := sweeptest.NewFiles(nil)
 	where := sweeptest.Top + "/app/plan.json"

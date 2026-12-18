@@ -1,8 +1,6 @@
 package scan
 
 import (
-	"path/filepath"
-
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
@@ -53,29 +51,22 @@ func InsideIgnore(files Files, where string, ignore []string) (string, bool) {
 }
 
 // covers reports whether root is path or path is beneath root. A path
-// safety can already judge is compared as written. Joining it to the
-// current directory would miss that spelling. A relative path is made
-// absolute first. When the spelling misses, every Link in both is
-// followed, when the files port can follow them, and the two are compared
-// in that form.
+// safety cannot judge covers nothing: the domain does not read the
+// working directory to make it absolute. When the spelling misses, every
+// Link in both is followed, when the files port can follow them, and the
+// two are compared in that form.
 func covers(files Files, root, path string) bool {
-	abs := root
 	if _, _, ok := safety.Split(root); !ok {
-		var err error
-		abs, err = filepath.Abs(root)
-		if err != nil {
-			return false
-		}
-		abs = filepath.Clean(abs)
+		return false
 	}
-	if safety.Beneath(abs, path, false) {
+	if safety.Beneath(root, path, false) {
 		return true
 	}
 	links, ok := files.(eachLink)
 	if !ok {
 		return false
 	}
-	formed, err := links.EachLink(abs)
+	formed, err := links.EachLink(root)
 	if err != nil {
 		return false
 	}
