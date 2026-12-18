@@ -261,12 +261,11 @@ func TestAStaleTempFileDoesNotBlockTheNextRecord(t *testing.T) {
 
 	held, err := (Mover{}).RenameAside(root, src)
 	if err != nil {
-		ents, _ := os.ReadDir(dir)
-		var names []string
-		for _, e := range ents {
-			names = append(names, e.Name())
-		}
-		t.Fatalf("%v; record dir holds %v", err, names)
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".tmp-1"))
+	if err != nil || string(got) != "partial" {
+		t.Fatalf("the existing temp is %q, %v", got, err)
 	}
 	if _, err := os.Lstat(filepath.Join(held, "keep.txt")); err != nil {
 		t.Fatal(err)

@@ -196,11 +196,7 @@ func (d *recordDir) freeID() (string, error) {
 }
 
 func (d *recordDir) write(id string, body []byte) error {
-	if err := d.clearTemps(); err != nil {
-		return err
-	}
-	tmp := ".tmp-" + id
-	fd, err := openAt(d.fd, tmp, syscall.O_CREAT|syscall.O_EXCL|syscall.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
+	tmp, fd, err := d.createTemp()
 	if err != nil {
 		return err
 	}
@@ -228,20 +224,22 @@ func (d *recordDir) write(id string, body []byte) error {
 	return nil
 }
 
-func (d *recordDir) clearTemps() error {
-	names, err := namesOf(d.fd)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !strings.HasPrefix(name, ".tmp-") {
+// createTemp creates one new temp file. A name that is already there is left
+// alone, so a killed write does not block the next record and a temp another
+// Clean is still writing is not taken.
+func (d *recordDir) createTemp() (string, int, error) {
+	for n := 1; n < 100000; n++ {
+		tmp := ".tmp-" + strconv.Itoa(n)
+		fd, err := openAt(d.fd, tmp, syscall.O_CREAT|syscall.O_EXCL|syscall.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
+		if err == nil {
+			return tmp, fd, nil
+		}
+		if os.IsExist(err) {
 			continue
 		}
-		if err := unix.Unlinkat(d.fd, name, 0); err != nil && !errors.Is(err, syscall.ENOENT) {
-			return err
-		}
+		return "", -1, err
 	}
-	return nil
+	return "", -1, errors.New("no free name")
 }
 
 func syncUnsupported(err error) bool {

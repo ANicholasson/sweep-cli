@@ -214,11 +214,7 @@ func (d *recordDir) freeID() (string, error) {
 }
 
 func (d *recordDir) write(id string, body []byte) error {
-	if err := d.clearTemps(); err != nil {
-		return err
-	}
-	tmp := ".tmp-" + id
-	h, err := createNewFile(d.fd, tmp)
+	tmp, h, err := d.createTemp()
 	if err != nil {
 		return err
 	}
@@ -250,20 +246,22 @@ func (d *recordDir) write(id string, body []byte) error {
 	return nil
 }
 
-func (d *recordDir) clearTemps() error {
-	names, err := listNames(d.fd)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if !strings.HasPrefix(name, ".tmp-") {
+// createTemp creates one new temp file. A name that is already there is left
+// alone, so a killed write does not block the next record and a temp another
+// Clean is still writing is not taken.
+func (d *recordDir) createTemp() (string, syscall.Handle, error) {
+	for n := 1; n < 100000; n++ {
+		tmp := ".tmp-" + strconv.Itoa(n)
+		h, err := createNewFile(d.fd, tmp)
+		if err == nil {
+			return tmp, h, nil
+		}
+		if os.IsExist(err) || errors.Is(err, syscall.ERROR_ALREADY_EXISTS) || errors.Is(err, syscall.ERROR_FILE_EXISTS) {
 			continue
 		}
-		if err := removeRelative(d.fd, name); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+		return "", 0, err
 	}
-	return nil
+	return "", 0, errors.New("no free name")
 }
 
 func createNewFile(parent syscall.Handle, name string) (syscall.Handle, error) {
