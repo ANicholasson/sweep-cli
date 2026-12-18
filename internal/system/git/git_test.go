@@ -192,6 +192,30 @@ func TestAWorkTreeRootDifferentFromTheGitDirectoryIsTracked(t *testing.T) {
 	}
 }
 
+func TestAWorkTreeThatDoesNotContainThePathLeavesItUntracked(t *testing.T) {
+	top := t.TempDir()
+	outer := filepath.Join(top, "outer")
+	elsewhere := filepath.Join(top, "elsewhere")
+	modules := filepath.Join(outer, "app", "node_modules", "x")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "a.js"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "config", "core.worktree", elsewhere)
+	git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
+
+	got := (Local{}).State(filepath.Join(outer, "app", "node_modules"))
+	if got != safety.Untracked {
+		t.Errorf("State = %v, want Untracked", got)
+	}
+}
+
 func TestRelWithinFoldsCase(t *testing.T) {
 	got, ok := relWithin("/repo/Target", "/repo/target/node_modules", true)
 	if !ok || got != "node_modules" {

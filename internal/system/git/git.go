@@ -217,9 +217,14 @@ func (l Local) toplevel(dir string) (string, bool) {
 }
 
 func (l Local) tracks(repo, path string) (bool, bool) {
-	rel, ok := relUnder(repo, path)
+	rel, inside, ok := relUnder(repo, path)
 	if !ok {
 		return false, false
+	}
+	// A work tree that does not contain the path cannot track it. That is
+	// an answer, not a failed question.
+	if !inside {
+		return false, true
 	}
 	var out []byte
 	var err error
@@ -238,16 +243,17 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 	return len(bytes.Trim(out, "\x00")) != 0, true
 }
 
-func relUnder(top, path string) (string, bool) {
+func relUnder(top, path string) (rel string, inside, ok bool) {
 	topReal, err := filepath.EvalSymlinks(top)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
 	pathReal, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
-	return relWithin(filepath.Clean(topReal), filepath.Clean(pathReal), foldCase())
+	rel, inside = relWithin(filepath.Clean(topReal), filepath.Clean(pathReal), foldCase())
+	return rel, inside, true
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
