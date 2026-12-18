@@ -68,8 +68,9 @@ group, apart from the Candidates beneath the Roots the user gave. Last used is t
 that Project's own files, outside its Candidates, and never an access
 time. A Candidate last used more than 30 days ago is marked Stale, unless
 the configuration file sets another threshold. A Candidate with no Project
-takes the newest modification inside it. The Scan leaves out a path that
-holds a file git tracks, and a path when git is missing or cannot answer.
+takes the newest modification inside it. The Scan leaves out a path when
+any repository whose work tree contains it tracks a file beneath it, not
+only the nearest, and a path when git is missing or cannot answer.
 A linked worktree is listed when nothing in it is uncommitted or untracked,
 its commits exist on a branch or remote, and it is not locked. An ignored
 file inside it, such as `.env`, does not keep it from being listed. A
@@ -263,7 +264,10 @@ sweep deletes files, so these rules are non-negotiable:
    that gains an uncommitted change after the Plan is a Skip under this
    rule. So is one that is locked, one that holds another repository's
    tracked files, one whose index hides a local edit, and one that git no
-   longer tracks.
+   longer tracks. The rule asks every repository whose work tree contains
+   the path, not only the nearest. It cannot see a repository whose git
+   directory is kept apart from its work tree, with nothing in the work
+   tree that points at it.
 2. Never follow a link (a symlink, or a junction on Windows) out of a
    root, and never touch a path outside the roots.
 3. A Clean renames the Candidate aside inside its Root and compares that

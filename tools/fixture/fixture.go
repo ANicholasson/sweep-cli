@@ -114,6 +114,8 @@ var committed = []entry{
 	{"projects/tracked-app/.gitignore", file("ignored-app/node_modules/\n")},
 	{"projects/tracked-app/ignored-app/package.json", manifest("ignored-app")},
 	{"projects/tracked-app/untracked-app/package.json", manifest("untracked-app")},
+	{"projects/tracked-app/inner-app/package.json", manifest("inner-app")},
+	{"projects/tracked-app/inner-app/node_modules/x/a.js", file("x\n")},
 
 	{"outside/stray-app/package.json", manifest("stray-app")},
 	{"outside/stray-app/node_modules/fake-delta/package.json", manifest("fake-delta")},
@@ -330,6 +332,7 @@ var key = answerKey{
 	},
 	Traps: []trap{
 		{Path: "projects/tracked-app/node_modules", Reason: "Git tracks its files, so the Git rule keeps it."},
+		{Path: "projects/tracked-app/inner-app/node_modules", Reason: "An outer repository tracks its files, so the Git rule keeps it."},
 		{Path: "outside/stray-app/node_modules", Reason: "It is outside every Root, so the Root rule keeps it."},
 		{Path: "projects/linked-app/through/node_modules", Reason: "It is reached through a Link, so the Root rule keeps it."},
 		{Path: "projects/plain/target", Reason: "No Cargo.toml sits beside it, so it is not a Candidate."},
@@ -419,6 +422,11 @@ func fill(dir string) error {
 		if err := commitAll(filepath.Join(dir, filepath.FromSlash(r))); err != nil {
 			return err
 		}
+	}
+	// The outer repository already tracks these files. The repository
+	// created here is the nearest one and tracks none of them.
+	if _, err := git(filepath.Join(dir, filepath.FromSlash("projects/tracked-app/inner-app")), "init", "-q", "-b", "main"); err != nil {
+		return err
 	}
 	if err := addWorktrees(filepath.Join(dir, filepath.FromSlash("projects/work-app"))); err != nil {
 		return err
