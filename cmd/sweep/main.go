@@ -576,16 +576,15 @@ func errorText(err error) []string {
 }
 
 // safeWriter is where the flag package writes. A newline ends a line it
-// wrote, and a tab pads its help into columns. Both stay. Every other
-// control character is written as text. A tab inside a path is escaped
-// by visible.Text before that path is printed, so it does not arrive here.
+// wrote. A tab that pads help into columns stays. A tab in a flag name or
+// a flag value, and every other control character, is written as text.
 type safeWriter struct{ w io.Writer }
 
 func (s safeWriter) Write(p []byte) (int, error) {
 	var b strings.Builder
 	start := 0
 	for i := 0; i < len(p); i++ {
-		if p[i] == '\n' || p[i] == '\t' {
+		if p[i] == '\n' || layoutTab(p, i) {
 			b.WriteString(visible.Text(string(p[start:i])))
 			b.WriteByte(p[i])
 			start = i + 1
@@ -596,6 +595,22 @@ func (s safeWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// layoutTab reports whether the tab at i is padding the flag package writes
+// before help text: four spaces after a newline, or the tab after a
+// one-letter flag.
+func layoutTab(p []byte, i int) bool {
+	if p[i] != '\t' {
+		return false
+	}
+	if i >= 5 && p[i-5] == '\n' && p[i-4] == ' ' && p[i-3] == ' ' && p[i-2] == ' ' && p[i-1] == ' ' {
+		return true
+	}
+	if i >= 4 && (i == 4 || p[i-5] == '\n') && p[i-4] == ' ' && p[i-3] == ' ' && p[i-2] == '-' && p[i-1] != '-' {
+		return true
+	}
+	return false
 }
 
 const (

@@ -121,3 +121,32 @@ func TestFlagHelpKeepsItsTabs(t *testing.T) {
 		t.Fatalf("stderr = %q, want the tab in the path shown as text", named.stderr)
 	}
 }
+
+func TestAFlagValueDoesNotSendATab(t *testing.T) {
+	b := build(t)
+	root := t.TempDir()
+
+	days := b.run(t, root, "clean", "--dry-run", "--stale-days", "1\t2")
+	if days.status != 2 || days.stdout != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", days.status, days.stdout, days.stderr)
+	}
+	first, _, _ := strings.Cut(days.stderr, "\n")
+	if strings.Contains(first, "\t") {
+		t.Fatalf("a tab in --stale-days reached stderr: %q", days.stderr)
+	}
+	if !strings.Contains(first, `\t`) {
+		t.Fatalf("stderr = %q, want the tab shown as text", days.stderr)
+	}
+
+	unknown := b.run(t, root, "scan", "--no\tpe")
+	if unknown.status != 2 || unknown.stdout != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", unknown.status, unknown.stdout, unknown.stderr)
+	}
+	line, _, _ := strings.Cut(unknown.stderr, "\n")
+	if strings.Contains(line, "\t") {
+		t.Fatalf("a tab in a flag name reached stderr: %q", unknown.stderr)
+	}
+	if !strings.Contains(line, `\t`) {
+		t.Fatalf("stderr = %q, want the tab in the flag name shown as text", unknown.stderr)
+	}
+}
