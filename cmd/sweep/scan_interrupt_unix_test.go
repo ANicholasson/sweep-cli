@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
 func TestAnInterruptedScanLeavesNoIndexCopy(t *testing.T) {
@@ -28,7 +30,7 @@ func TestAnInterruptedScanLeavesNoIndexCopy(t *testing.T) {
 	// the Scan is still reading and cannot finish first. docker is the
 	// stand-in, ahead of the machine PATH.
 	slow := writeGit(t, fmt.Sprintf("#!/bin/sh\nsleep 30\nexec %q \"$@\"\n", real))
-	env := prependPath(without(tempEnv(t, b, tmp), "PATH", "Path", "path"), dockerStandIn(t), slow, os.Getenv("PATH"))
+	env := prependPath(without(tempEnv(t, b, tmp), "PATH", "Path", "path"), sweeptest.DockerStandIn(t), slow, os.Getenv("PATH"))
 	cmd := exec.Command(b.sweep, "scan", "--no-shared-caches", repo)
 	cmd.Dir = dir
 	cmd.Env = env

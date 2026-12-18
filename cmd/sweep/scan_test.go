@@ -19,6 +19,7 @@ import (
 
 	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/ecosystems"
+	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
 type scanJSON struct {
@@ -496,7 +497,7 @@ func TestScanOfTheFixture(t *testing.T) {
 		if _, rows := readTable(t, table.stdout); len(rows) != len(out.Candidates) {
 			t.Errorf("the table has %d rows and the JSON %d Candidates", len(rows), len(out.Candidates))
 		}
-		want, err := dockerImagesAndBuildCache([]byte(dockerStandInOutput))
+		want, err := dockerImagesAndBuildCache([]byte(sweeptest.DockerStandInOutput))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1080,7 +1081,7 @@ func TestAScanSaysWhenGitIsMissing(t *testing.T) {
 			t.Errorf("the Fixture changed during a Scan: %s", d)
 		}
 	})
-	env := prependPath(without(b.commandEnv(t), "PATH", "Path", "path"), dockerStandIn(t))
+	env := prependPath(without(b.commandEnv(t), "PATH", "Path", "path"), b.dockerDir(t))
 
 	got := b.runWith(t, dir, env, "scan", "--json", root)
 	if got.status != 1 || got.stderr != "" {

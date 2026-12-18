@@ -14,8 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
 type binaries struct {
@@ -26,11 +27,12 @@ type binaries struct {
 	// data is the directory XDG_DATA_HOME points at, so a Clean's trash is
 	// there and never in the machine's own trash. Empty uses a fresh
 	// temporary directory. omitData leaves XDG_DATA_HOME unset, so Windows
-	// uses the Recycle Bin of the volume that holds the path. A test that
-	// sets omitData creates that bin inside a directory from the testing
-	// package.
+	// uses the Recycle Bin of the volume that holds the path.
 	data     string
 	omitData bool
+	// docker is the stand-in directory for this value, filled on the first
+	// command environment so later runs of the same value reuse it.
+	docker string
 	// omitHome leaves the home directory unset. The configuration, cache
 	// and data directories are still set. On macOS the configuration
 	// directory is the home directory, so a test does not set this there.
@@ -262,7 +264,7 @@ func gitCmd(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func (b binaries) commandEnv(t *testing.T) []string {
+func (b *binaries) commandEnv(t *testing.T) []string {
 	t.Helper()
 	configHome, cacheHome := b.userHomes(t)
 	dataHome := b.data
@@ -288,105 +290,19 @@ func (b binaries) commandEnv(t *testing.T) []string {
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)
 	}
-	return prependPath(env, dockerStandIn(t))
+	return prependPath(env, b.dockerDir(t))
 }
 
-// dockerStandInOutput is the text the stand-in prints for docker system df.
-const dockerStandInOutput = "{\"Type\":\"Images\",\"Size\":\"1.5kB\"}\n" +
-	"{\"Type\":\"Containers\",\"Size\":\"1B\"}\n" +
-	"{\"Type\":\"Local Volumes\",\"Size\":\"0B\"}\n" +
-	"{\"Type\":\"Build Cache\",\"Size\":\"2MB\"}\n"
-
-// dockerStandIn is a directory whose docker answers system df and nothing
-// else. It is placed first on PATH so a test of the built binary does not
-// reach a Docker daemon. On Windows the program is docker.exe. The adapter
-// starts docker with CreateProcess, which does not run a batch file.
-func dockerStandIn(t *testing.T) string {
+func (b *binaries) dockerDir(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		return dockerExeStandIn(t)
+	if b.docker == "" {
+		b.docker = sweeptest.DockerStandIn(t)
 	}
-	dir := t.TempDir()
-	out := filepath.Join(dir, "answer.txt")
-	if err := os.WriteFile(out, []byte(dockerStandInOutput), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" != system ] || [ \"$2\" != df ]; then\n" +
-		"\techo refusing >&2\n" +
-		"\texit 2\n" +
-		"fi\n" +
-		"cat \"" + out + "\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-var (
-	dockerExeOnce sync.Once
-	dockerExeDir  string
-	dockerExeErr  error
-)
-
-// dockerExeStandIn compiles docker.exe once. Each test gets the same
-// directory, which holds only that program.
-func dockerExeStandIn(t *testing.T) string {
-	t.Helper()
-	dockerExeOnce.Do(func() {
-		dockerExeDir, dockerExeErr = compileDockerExe()
-	})
-	if dockerExeErr != nil {
-		t.Fatal(dockerExeErr)
-	}
-	return dockerExeDir
-}
-
-func compileDockerExe() (string, error) {
-	src, err := os.MkdirTemp("", "sweep-docker-src-")
-	if err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp("", "sweep-docker-bin-")
-	if err != nil {
-		return "", err
-	}
-	program := "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n" +
-		"\tif len(os.Args) != 5 || os.Args[1] != \"system\" || os.Args[2] != \"df\" || os.Args[3] != \"--format\" || os.Args[4] != \"{{json .}}\" {\n" +
-		"\t\tfmt.Fprintf(os.Stderr, \"refusing %q\\n\", os.Args[1:])\n" +
-		"\t\tos.Exit(2)\n" +
-		"\t}\n" +
-		"\tfmt.Print(" + strconv.Quote(dockerStandInOutput) + ")\n" +
-		"}\n"
-	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte(program), 0o644); err != nil {
-		return "", err
-	}
-	mod := "module stubdocker\n\ngo " + goModVersion(runtime.Version()) + "\n"
-	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte(mod), 0o644); err != nil {
-		return "", err
-	}
-	out := filepath.Join(dir, "docker.exe")
-	cmd := exec.Command("go", "build", "-o", out, ".")
-	cmd.Dir = src
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("build docker stand-in: %w\n%s", err, msg)
-	}
-	return dir, nil
-}
-
-// goModVersion is the go line of the stand-in's go.mod. A toolchain suffix
-// is not a version that line accepts.
-func goModVersion(v string) string {
-	v = strings.TrimPrefix(v, "go")
-	i := 0
-	for i < len(v) && (v[i] == '.' || (v[i] >= '0' && v[i] <= '9')) {
-		i++
-	}
-	return v[:i]
+	return b.docker
 }
 
 func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
-	dir := dockerStandIn(t)
+	dir := sweeptest.DockerStandIn(t)
 	name := "docker"
 	if runtime.GOOS == "windows" {
 		name = "docker.exe"
@@ -394,7 +310,7 @@ func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
 	bin := filepath.Join(dir, name)
 	cmd := exec.Command(bin, "system", "df", "--format", "{{json .}}")
 	out, err := cmd.Output()
-	if err != nil || string(out) != dockerStandInOutput {
+	if err != nil || string(out) != sweeptest.DockerStandInOutput {
 		t.Fatalf("stdout = %q, %v", out, err)
 	}
 	bad := exec.Command(bin, "info")

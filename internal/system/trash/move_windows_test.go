@@ -5,6 +5,7 @@ package trash
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -264,7 +265,7 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	}
 }
 
-func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
+func TestATrashedFileRestoresAsTheSameFile(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "Trash")
 	src := filepath.Join(dir, "keep.txt")
@@ -307,7 +308,7 @@ func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 	}
 }
 
-func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
+func TestTwoFilesOfOneNameBothRestore(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "Trash")
 	mover := In(home)
@@ -348,7 +349,7 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	}
 }
 
-func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
+func TestATrashedDirectoryRestores(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "Trash")
 	mover := In(home)
@@ -377,6 +378,30 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	}
 	if mustID(t, folder) != before || mustID(t, child) != childBefore {
 		t.Errorf("restore changed the file identity")
+	}
+}
+
+// TestTheRecycleRecordKeepsThePathAndTheSize writes the record the Recycle
+// Bin stores and reads those bytes back. The file is in a directory from
+// the testing package. Nothing is written to the machine's Recycle Bin.
+func TestTheRecycleRecordKeepsThePathAndTheSize(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "keep.txt")
+	record := filepath.Join(dir, "record")
+	const size = 6
+	if err := writeInfo(record, original, size); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, ok := parseRecycleInfo(data)
+	if !ok || got != original {
+		t.Fatalf("path = %q, ok %v, want %s", got, ok, original)
+	}
+	if binary.LittleEndian.Uint64(data[8:16]) != size {
+		t.Fatalf("size = %d, want %d", binary.LittleEndian.Uint64(data[8:16]), size)
 	}
 }
 

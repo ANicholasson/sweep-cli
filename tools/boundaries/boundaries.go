@@ -182,7 +182,7 @@ func (b importedOnlyBy) broken(module string, src source) []violation {
 func (b importedOnlyBy) guarded() string { return b.dir }
 
 func (b refusesName) rule() (string, string) {
-	return b.name, fmt.Sprintf("No test file names %s, an identifier or a string literal, because %s.", b.word, b.why)
+	return b.name, fmt.Sprintf("No test file names %s. An identifier names it, and so does a string literal that is the program, a path to it, or a command that runs it, because %s.", b.word, b.why)
 }
 
 func (b refusesName) governs(src source) bool { return src.test }
@@ -190,11 +190,44 @@ func (b refusesName) governs(src source) bool { return src.test }
 func (b refusesName) broken(_ string, src source) []violation {
 	var out []violation
 	for _, n := range src.names {
-		if n.text == b.word {
-			out = append(out, violation{n.pos, b.name, "names " + n.text})
+		if namesRefused(n.text, b.word) {
+			out = append(out, violation{n.pos, b.name, "names " + b.word})
 		}
 	}
 	return out
+}
+
+// namesRefused reports whether text names word. A hyphenated word such as
+// no-sudo does not. A path, a bare name, or a command does.
+func namesRefused(text, word string) bool {
+	if text == word || text == word+".exe" {
+		return true
+	}
+	for i := 0; i+len(word) <= len(text); {
+		j := strings.Index(text[i:], word)
+		if j < 0 {
+			return false
+		}
+		j += i
+		var before byte
+		if j > 0 {
+			before = text[j-1]
+		}
+		var after byte
+		end := j + len(word)
+		if end < len(text) {
+			after = text[end]
+		}
+		if before != '-' && !isAlnum(before) && !isAlnum(after) {
+			return true
+		}
+		i = j + len(word)
+	}
+	return false
+}
+
+func isAlnum(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 func check(fsys fs.FS, boundaries []boundary) ([]violation, error) {

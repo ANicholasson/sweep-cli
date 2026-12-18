@@ -119,6 +119,9 @@ func TestScanFailsWhenStdoutCannotBeWritten(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("APPDATA", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
+	// The Scan asks docker on PATH. The stand-in is first, so this test
+	// does not reach a Docker daemon.
+	t.Setenv("PATH", sweeptest.DockerStandIn(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	status := run([]string{"scan", t.TempDir()}, nil, failingWriter{}, &stderr)
 
