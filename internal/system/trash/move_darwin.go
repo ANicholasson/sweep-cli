@@ -134,7 +134,7 @@ func deviceOf(path string) (uint64, error) {
 }
 
 // refuseMount is the Linux check for a mount inside the tree.
-func refuseMount(string) error { return nil }
+func refuseMount(string, string) error { return nil }
 
 // recordedPath is the path stored in the trash info. Linux records a path
 // relative to the top directory when the trash is on another file system.

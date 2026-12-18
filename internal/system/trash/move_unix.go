@@ -51,7 +51,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 		return err
 	}
 	recordAbs = filepath.Clean(recordAbs)
-	if err := refuseMount(heldAbs); err != nil {
+	if err := refuseMount(heldAbs, root); err != nil {
 		return err
 	}
 	trash, err := m.locate(heldAbs, root)
@@ -69,7 +69,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err := os.MkdirAll(info, 0o700); err != nil {
 		return err
 	}
-	name, infoPath, err := place(recorded, files, info)
+	name, infoPath, err := place(recorded, recordAbs, files, info)
 	if err != nil {
 		return err
 	}
@@ -120,10 +120,12 @@ func (m Mover) Restore(root, path string) error {
 	return nil
 }
 
-func place(abs, filesDir, infoDir string) (string, string, error) {
-	base := filepath.Base(abs)
+// place writes the info file for record. The file in the trash takes its
+// name from named, so a record of "." still has the top directory's name.
+func place(record, named, filesDir, infoDir string) (string, string, error) {
+	base := filepath.Base(named)
 	if base == "." || base == ".." || base == string(filepath.Separator) {
-		return "", "", fmt.Errorf("%s has no name", abs)
+		return "", "", fmt.Errorf("%s has no name", named)
 	}
 	for n := 1; n < 100000; n++ {
 		name := base
@@ -135,7 +137,7 @@ func place(abs, filesDir, infoDir string) (string, string, error) {
 		if exists(infoPath) || exists(filePath) {
 			continue
 		}
-		body := "[Trash Info]\nPath=" + escape(abs) + "\nDeletionDate=" + time.Now().Format("2006-01-02T15:04:05") + "\n"
+		body := "[Trash Info]\nPath=" + escape(record) + "\nDeletionDate=" + time.Now().Format("2006-01-02T15:04:05") + "\n"
 		f, err := os.OpenFile(infoPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue

@@ -3,9 +3,11 @@
 package trash
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -152,5 +154,47 @@ func TestASymlinkInsideACandidateStillMoves(t *testing.T) {
 	}
 	if target != "keep.txt" {
 		t.Fatalf("link target %q", target)
+	}
+}
+
+func TestALinkOnTheWayIsNotListed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions, so a mode of 0 cannot show that the outside tree was listed")
+	}
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	outside := filepath.Join(dir, "outside", "node_modules")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(outside, "precious.txt")
+	if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outside, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outside, 0o755) })
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	err := In(filepath.Join(dir, "Trash")).Move(root, filepath.Join(root, "app", "node_modules"))
+	if errors.Is(err, syscall.EACCES) || errors.Is(err, errHoldsMount) {
+		t.Fatalf("Move = %v, the walk listed a tree outside the Root", err)
+	}
+	// O_NOFOLLOW|O_DIRECTORY on a Link is ENOTDIR or ELOOP. Either one
+	// stopped on the Link. Following it would list the outside tree.
+	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("Move = %v, want the Link refused", err)
+	}
+	if err := os.Chmod(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(secret)
+	if err != nil || string(got) != "precious\n" {
+		t.Fatalf("outside bytes %q, %v", got, err)
 	}
 }

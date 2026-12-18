@@ -4,11 +4,13 @@ package trash
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -281,6 +283,164 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(real, "my proj", ".Trash-"+strconv.Itoa(os.Getuid()))); !os.IsNotExist(err) {
 			t.Fatalf("the trash is under the Link: %v", err)
 		}
+	})
+
+	t.Run("link on the way is not listed", func(t *testing.T) {
+		top := mountTmpfs(t)
+		root := filepath.Join(t.TempDir(), "root")
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(top, "outside")
+		mountPoint := filepath.Join(outside, "node_modules", "mnt")
+		if err := os.MkdirAll(mountPoint, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secretDir := filepath.Join(t.TempDir(), "secret")
+		if err := os.Mkdir(secretDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		secret := filepath.Join(secretDir, "precious.txt")
+		if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount(secretDir, mountPoint, "", unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) })
+		if err := os.Symlink(outside, filepath.Join(root, "app")); err != nil {
+			t.Fatal(err)
+		}
+		err := openMover(t).Move(root, filepath.Join(root, "app", "node_modules"))
+		if err == nil || errors.Is(err, errHoldsMount) {
+			t.Fatalf("Move = %v, the walk listed a tree outside the Root", err)
+		}
+		if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("Move = %v, want the Link refused", err)
+		}
+		got, rerr := os.ReadFile(secret)
+		if rerr != nil || string(got) != "precious\n" {
+			t.Fatalf("mounted bytes %q, %v", got, rerr)
+		}
+		if _, statErr := os.Lstat(mountPoint); statErr != nil {
+			t.Fatal(statErr)
+		}
+	})
+
+	t.Run("symlink data home", func(t *testing.T) {
+		top := mountTmpfs(t)
+		real := filepath.Join(top, "real-data")
+		if err := os.Mkdir(real, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkHome := filepath.Join(t.TempDir(), "data-link")
+		if err := os.Symlink(real, linkHome); err != nil {
+			t.Fatal(err)
+		}
+		var linkInfo, realInfo unix.Stat_t
+		if err := unix.Lstat(linkHome, &linkInfo); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Stat(real, &realInfo); err != nil {
+			t.Fatal(err)
+		}
+		if linkInfo.Dev == realInfo.Dev {
+			t.Fatal("the Link and its target share a device")
+		}
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_DATA_HOME", linkHome)
+		root, candidate := makeCandidate(t, top)
+		if err := openMover(t).Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		assertMoved(t, candidate, filepath.Join(real, "Trash"))
+		abs, err := filepath.Abs(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := onlyInfo(t, filepath.Join(real, "Trash", "info"))
+		if !strings.Contains(text, "Path="+escape(abs)+"\n") {
+			t.Fatalf("info is %q, want the absolute path", text)
+		}
+		if _, statErr := os.Lstat(filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))); !os.IsNotExist(statErr) {
+			t.Fatalf("the file system trash was used: %v", statErr)
+		}
+	})
+
+	t.Run("candidate link stays on its own device", func(t *testing.T) {
+		top := mountTmpfs(t)
+		target := filepath.Join(top, "keep.txt")
+		if err := os.WriteFile(target, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		proj := filepath.Join(t.TempDir(), "proj")
+		if err := os.Mkdir(proj, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(proj, "keep.txt")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		var linkInfo, targetInfo unix.Stat_t
+		if err := unix.Lstat(link, &linkInfo); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Stat(target, &targetInfo); err != nil {
+			t.Fatal(err)
+		}
+		if linkInfo.Dev == targetInfo.Dev {
+			t.Fatal("the Link and its target share a device")
+		}
+		if err := openMover(t).Move(proj, link); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.Readlink(filepath.Join(data, "Trash", "files", "keep.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != target {
+			t.Fatalf("trashed link target %s, want %s", got, target)
+		}
+		body, err := os.ReadFile(target)
+		if err != nil || string(body) != "keep\n" {
+			t.Fatalf("target bytes %q, %v", body, err)
+		}
+		if _, statErr := os.Lstat(link); !os.IsNotExist(statErr) {
+			t.Fatalf("the Link is still at %s: %v", link, statErr)
+		}
+	})
+
+	t.Run("root is the top directory", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		keep := filepath.Join(top, "keep.txt")
+		if err := os.WriteFile(keep, []byte("keep\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m := openMover(t)
+		held, err := m.RenameAside(top, top)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.MoveAs(top, held, top); err != nil {
+			t.Fatal(err)
+		}
+		trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		got, err := os.ReadFile(filepath.Join(trash, "files", filepath.Base(top), "keep.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "keep\n" {
+			t.Fatalf("trashed bytes %q", got)
+		}
+		if _, statErr := os.Lstat(keep); !os.IsNotExist(statErr) {
+			t.Fatalf("keep.txt is still in the Root: %v", statErr)
+		}
+		text := onlyInfo(t, filepath.Join(trash, "info"))
+		if !strings.Contains(text, "Path=.\n") {
+			t.Fatalf("info is %q, want the top directory", text)
+		}
+		assertNotInDataTrash(t, data)
 	})
 
 	t.Run("relative data home", func(t *testing.T) {

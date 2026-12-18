@@ -56,7 +56,9 @@ func (m Mover) locate(abs, root string) (string, error) {
 	if m.home == "" {
 		return "", ErrUnavailable
 	}
-	homeDev, err := deviceOf(m.home)
+	// A Link at the home trash is followed, because that is where the files
+	// land. The Candidate is not: deviceOf stays on the spelled path.
+	homeDev, err := resolvedDevice(filepath.Join(m.home, "Trash"))
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +98,12 @@ func recordedPath(m Mover, abs, root, trash string) (string, error) {
 }
 
 func relativeInside(rel string) bool {
-	if rel == "" || rel == "." || rel == ".." || filepath.IsAbs(rel) {
+	// "." is the top directory. A Candidate that is that Root is renamed
+	// aside inside it, and the info file records the top directory.
+	if rel == "." {
+		return true
+	}
+	if rel == "" || rel == ".." || filepath.IsAbs(rel) {
 		return false
 	}
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
@@ -202,6 +209,26 @@ func topDir(path, root string) (string, error) {
 	}
 }
 
+// resolvedDevice is the file system path will be created on. Links are
+// followed. A missing final component uses the nearest existing ancestor.
+func resolvedDevice(path string) (uint64, error) {
+	cur := filepath.Clean(path)
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			return statDevice(resolved)
+		}
+		if !os.IsNotExist(err) {
+			return 0, err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return 0, err
+		}
+		cur = parent
+	}
+}
+
 func statDevice(path string) (uint64, error) {
 	var st syscall.Stat_t
 	if err := syscall.Lstat(path, &st); err != nil {
@@ -228,10 +255,20 @@ func deviceOf(path string) (uint64, error) {
 	}
 }
 
-// refuseMount reports a mount inside path. Delete refuses to cross one,
-// and a rename of the tree would take the mount with it.
-func refuseMount(path string) error {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+// refuseMount reports a mount inside path. The directory is opened from
+// root one component at a time, the same walk as openBeneath, so a Link
+// that replaced the Root or a directory on the way is not listed. The
+// final component may be a file or a Link; that has no tree to search.
+// A mount inside the tree would be renamed with it.
+func refuseMount(path, root string) error {
+	parent := filepath.Dir(path)
+	name := filepath.Base(path)
+	dirfd, err := openBeneath(parent, root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(dirfd) }()
+	fd, err := openAt(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
 			return nil
