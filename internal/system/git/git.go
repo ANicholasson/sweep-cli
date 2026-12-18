@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
@@ -132,23 +133,23 @@ func (l Local) askNearest(path string) (safety.State, string, bool) {
 		return safety.Unknown, "", false
 	}
 	listed := len(bytes.Trim(out, "\x00")) != 0
-	// On a case-folding filesystem the plain listing is not the only
-	// question. A failure there is Unknown even when the listing already
-	// showed a file. On Linux the listing is the answer.
-	if foldCase() {
-		folded, ok := l.caseTracked(top, path)
+	// A nonempty listing on Linux is the answer: the names on disk and in
+	// the index are the same. An empty listing is not. A bind mount can be
+	// the name in the index, and the listing from inside the directory
+	// misses it. On macOS and Windows the case-folded question is asked
+	// even when the listing already showed a file, and a failure of that
+	// question is Unknown.
+	if foldCase() || !listed {
+		hit, ok := l.tracks(top, path)
 		if !ok {
 			return safety.Unknown, top, false
 		}
-		if folded || listed {
+		if hit || listed {
 			return safety.Tracked, top, true
 		}
 		return safety.Untracked, top, true
 	}
-	if listed {
-		return safety.Tracked, top, true
-	}
-	return safety.Untracked, top, true
+	return safety.Tracked, top, true
 }
 
 // beyondNearest asks the questions the nearest listing left open: a case
@@ -174,8 +175,10 @@ func (l Local) beyondNearest(top, path string) safety.State {
 
 // caseTracked reports whether the index tracks path under a name that
 // differs only in case. git ls-files run inside the directory uses the
-// name on disk as a prefix and can miss that entry. Linux keeps the two
-// names apart, so the listing from inside the directory is the answer.
+// name on disk as a prefix and can miss that entry. Linux keeps case
+// apart, so this question is only for macOS and Windows. Another name of
+// the same directory, such as a bind mount, is asked from tracks on every
+// system.
 func (l Local) caseTracked(top, path string) (bool, bool) {
 	if !foldCase() {
 		return false, true
@@ -480,6 +483,11 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 			return err
 		}
 		if !ok {
+			// A junction is not descended into. Its target may be outside
+			// the work tree, or the junction may be a cycle.
+			if junctionDir(d) {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		for _, a := range ancs {
@@ -502,6 +510,9 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 				found = append(found, rel)
 			}
 		}
+		if junctionDir(d) {
+			return fs.SkipDir
+		}
 		return nil
 	})
 	if err != nil {
@@ -523,14 +534,31 @@ type indexedDir struct {
 
 // indexedRepo is the directories named in one repository's index. err is
 // set when the listing could not be read. The work tree is not walked:
-// untracked dependency directories are not in the index.
+// untracked dependency directories are not in the index. fresh is the index
+// file this listing was read from. A later read with a different file is a
+// new listing, so a Clean does not reuse the names a Scan already read.
 type indexedRepo struct {
-	dirs []indexedDir
-	err  error
+	dirs  []indexedDir
+	err   error
+	fresh indexFreshness
 }
 
-// indexedRepos remembers each repository's directories for the process.
-// A Scan asks many paths in one repository; the index is read once.
+// indexFreshness is enough to tell one index file from the next one.
+type indexFreshness struct {
+	path   string
+	mod    time.Time
+	size   int64
+	exists bool
+}
+
+func (a indexFreshness) same(b indexFreshness) bool {
+	return a.path == b.path && a.exists == b.exists && a.size == b.size && a.mod.Equal(b.mod)
+}
+
+// indexedRepos remembers each repository's directories until its index
+// file changes. A Scan asks many paths in one repository; the index is
+// read once for that file. A Clean in the same process reads it again
+// when the file has changed.
 var indexedRepos sync.Map
 
 // indexNames reports index spellings of path, or of a parent of path, that
@@ -599,20 +627,55 @@ func (l Local) indexNames(repo, path string, asked []string) ([]string, bool, bo
 
 func (l Local) repoIndex(repo string) (*indexedRepo, bool) {
 	key := l.Bin + "\x00" + filepath.Clean(repo)
+	var remembered string
 	if v, ok := indexedRepos.Load(key); ok {
-		got := v.(*indexedRepo)
-		if got.err != nil {
-			return nil, false
-		}
-		return got, true
+		remembered = v.(*indexedRepo).fresh.path
 	}
-	built := l.readRepoIndex(repo)
-	actual, _ := indexedRepos.LoadOrStore(key, built)
-	got := actual.(*indexedRepo)
-	if got.err != nil {
+	fresh, ok := l.indexFreshness(repo, remembered)
+	if !ok {
 		return nil, false
 	}
-	return got, true
+	if v, ok := indexedRepos.Load(key); ok {
+		got := v.(*indexedRepo)
+		if got.err == nil && got.fresh.same(fresh) {
+			return got, true
+		}
+	}
+	built := l.readRepoIndex(repo)
+	if built.err != nil {
+		return nil, false
+	}
+	built.fresh = fresh
+	indexedRepos.Store(key, built)
+	return built, true
+}
+
+// indexFreshness is the index file of repo. remembered is a path already
+// known for it. A missing remembered path is resolved again. A failure to
+// learn which file it is is not an answer.
+func (l Local) indexFreshness(repo, remembered string) (indexFreshness, bool) {
+	path := remembered
+	if path == "" {
+		out, err := l.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		if err != nil {
+			return indexFreshness{}, false
+		}
+		path = strings.TrimSpace(string(out))
+		if path == "" || strings.Contains(path, "\n") {
+			return indexFreshness{}, false
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if remembered != "" && errors.Is(err, os.ErrNotExist) {
+			return l.indexFreshness(repo, "")
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return indexFreshness{path: path}, true
+		}
+		return indexFreshness{}, false
+	}
+	return indexFreshness{path: path, mod: info.ModTime(), size: info.Size(), exists: true}, true
 }
 
 func (l Local) readRepoIndex(repo string) *indexedRepo {
@@ -711,25 +774,32 @@ func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, false, nil
 	}
+	// A junction can also be reported as a directory. Follow it before
+	// treating it as an ordinary directory, so the walk can refuse to
+	// enter it and still know the directory it names.
+	if info.Mode()&fs.ModeIrregular != 0 {
+		target, err := os.Readlink(p)
+		if err != nil {
+			return nil, false, nil
+		}
+		target = ntToDOS(target)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(p), target)
+		}
+		followed, err := os.Stat(target)
+		if err != nil || !followed.IsDir() {
+			return nil, false, nil
+		}
+		return followed, true, nil
+	}
 	if info.IsDir() {
 		return info, true, nil
 	}
-	if info.Mode()&fs.ModeIrregular == 0 {
-		return nil, false, nil
-	}
-	target, err := os.Readlink(p)
-	if err != nil {
-		return nil, false, nil
-	}
-	target = ntToDOS(target)
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(p), target)
-	}
-	followed, err := os.Stat(target)
-	if err != nil || !followed.IsDir() {
-		return nil, false, nil
-	}
-	return followed, true, nil
+	return nil, false, nil
+}
+
+func junctionDir(d fs.DirEntry) bool {
+	return d.IsDir() && d.Type()&fs.ModeIrregular != 0
 }
 
 // withoutJunctions follows Windows junctions in path so the result is a
