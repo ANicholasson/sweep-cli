@@ -621,6 +621,88 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		}
 	})
 
+	t.Run("restore does not revive an older fallback", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		prepareSticky(t, top)
+		m := openMover(t)
+		if err := m.Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		plantTrash(t, fallback, "my proj/node_modules", []byte("old\n"))
+		uidDir := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()))
+		if err := os.RemoveAll(uidDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Restore(root, candidate); err == nil {
+			t.Fatal("Restore put back an older fallback entry")
+		}
+		got, err := os.ReadFile(filepath.Join(fallback, "files", "node_modules", "pkg", "keep.txt"))
+		if err != nil || string(got) != "old\n" {
+			t.Fatalf("fallback bytes %q, %v", got, err)
+		}
+		if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+			t.Fatalf("the Candidate came back: %v", err)
+		}
+	})
+
+	t.Run("restore does not follow a fallback link", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		if err := os.RemoveAll(candidate); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(t.TempDir(), "outside")
+		plantTrash(t, outside, "my proj/node_modules", []byte("other\n"))
+		link := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := openMover(t).Restore(root, candidate); err == nil {
+			t.Fatal("Restore followed the fallback Link")
+		}
+		got, err := os.ReadFile(filepath.Join(outside, "files", "node_modules", "pkg", "keep.txt"))
+		if err != nil || string(got) != "other\n" {
+			t.Fatalf("the other tree changed: %q, %v", got, err)
+		}
+		if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+			t.Fatalf("the Candidate came back: %v", err)
+		}
+	})
+
+	t.Run("restore uses the fallback a move used", func(t *testing.T) {
+		top := mountTmpfs(t)
+		requireOtherDevice(t, data, top)
+		root, candidate := makeCandidate(t, top)
+		prepareSticky(t, top)
+		uidDir := filepath.Join(top, ".Trash", strconv.Itoa(os.Getuid()))
+		if err := os.Mkdir(uidDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), filepath.Join(uidDir, "files")); err != nil {
+			t.Fatal(err)
+		}
+		m := openMover(t)
+		if err := m.Move(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		fallback := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
+		got, err := os.ReadFile(filepath.Join(fallback, "files", "node_modules", "pkg", "keep.txt"))
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("move did not use the fallback: %q, %v", got, err)
+		}
+		if err := m.Restore(root, candidate); err != nil {
+			t.Fatal(err)
+		}
+		got, err = os.ReadFile(filepath.Join(candidate, "pkg", "keep.txt"))
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("restored bytes %q, %v", got, err)
+		}
+	})
+
 	t.Run("root is the top directory", func(t *testing.T) {
 		top := mountTmpfs(t)
 		requireOtherDevice(t, data, top)
@@ -758,6 +840,25 @@ func openMover(t *testing.T) Mover {
 		t.Fatal(err)
 	}
 	return m
+}
+
+func plantTrash(t *testing.T, trash, rel string, body []byte) {
+	t.Helper()
+	files := filepath.Join(trash, "files", "node_modules", "pkg")
+	if err := os.MkdirAll(files, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(files, "keep.txt"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := filepath.Join(trash, "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	text := "[Trash Info]\nPath=" + escape(rel) + "\nDeletionDate=2000-01-01T00:00:00\n"
+	if err := os.WriteFile(filepath.Join(info, "node_modules.trashinfo"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertMoved(t *testing.T, candidate, trash string) {

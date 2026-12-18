@@ -111,34 +111,66 @@ func relativeInside(rel string) bool {
 // neither can be used, the error says so.
 func pickTopTrash(top, record, root string, create bool) (string, error) {
 	uid := strconv.Itoa(os.Getuid())
-	if sharedTrashOK(filepath.Join(top, ".Trash")) {
-		dir := filepath.Join(top, ".Trash", uid)
-		if !trashInCandidate(record, root, dir) && trashReady(dir, create) {
-			return dir, nil
+	shared := filepath.Join(top, ".Trash", uid)
+	fallback := filepath.Join(top, ".Trash-"+uid)
+	if sharedTrashOK(filepath.Join(top, ".Trash")) && !trashInCandidate(record, root, shared) {
+		if create && prepareTrash(shared) == nil {
+			return shared, nil
+		}
+		if !create && trashUsable(shared) {
+			return shared, nil
+		}
+		// A move would create this directory and use it. If it is gone,
+		// the latest item went with it. An older fallback entry stays put.
+		if !create && !exists(shared) {
+			return "", fmt.Errorf("%s is not in the trash", record)
 		}
 	}
-	dir := filepath.Join(top, ".Trash-"+uid)
-	if trashInCandidate(record, root, dir) {
-		return "", errNoFileSystemTrash
+	if trashInCandidate(record, root, fallback) {
+		if create {
+			return "", errNoFileSystemTrash
+		}
+		return "", fmt.Errorf("%s is not in the trash", record)
 	}
-	if create && prepareTrash(dir) != nil {
-		return "", errNoFileSystemTrash
+	if create {
+		if prepareTrash(fallback) != nil {
+			return "", errNoFileSystemTrash
+		}
+		return fallback, nil
 	}
-	return dir, nil
+	// A Link is not a trash directory. find and the rename would follow it.
+	if !trashUsable(fallback) {
+		return "", fmt.Errorf("%s is not in the trash", record)
+	}
+	return fallback, nil
 }
 
-// trashReady reports whether dir can be used. A lookup does not create it.
-// A move creates it without following a Link, and a failure falls back.
-func trashReady(dir string, create bool) bool {
-	if create {
-		return prepareTrash(dir) == nil
+// trashUsable is the directory a move would keep using: a real directory
+// owned by this user, whose files and info directories are not Links.
+func trashUsable(dir string) bool {
+	if !ownedRealDir(dir) {
+		return false
 	}
-	info, err := os.Lstat(dir)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	files, info := itemDirs(dir)
+	return realDir(files) && realDir(info)
+}
+
+func ownedRealDir(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !realInfo(info) {
 		return false
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Getuid())
+}
+
+func realDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && realInfo(info)
+}
+
+func realInfo(info os.FileInfo) bool {
+	return info.Mode()&os.ModeSymlink == 0 && info.IsDir()
 }
 
 // prepareTrash creates dir, files and info without following a Link.
