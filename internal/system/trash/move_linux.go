@@ -14,10 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// errNoFileSystemTrash is the failure when this file system's own trash
-// cannot be used. The Candidate stays. It is not copied to the home trash.
-var errNoFileSystemTrash = errors.New("this file system has no trash, so nothing was moved; use --delete to remove it")
-
 // errHoldsMount is the failure when a mount point is inside the Candidate.
 // The tree stays, so emptying the trash cannot delete into that mount.
 var errHoldsMount = errors.New("the Candidate holds a mount point, so it was left in place")
@@ -119,12 +115,12 @@ func topTrash(top string) (string, error) {
 	uid := strconv.Itoa(os.Getuid())
 	if sharedTrashOK(filepath.Join(top, ".Trash")) {
 		dir := filepath.Join(top, ".Trash", uid)
-		if err := ensureTrashDir(dir); err == nil {
+		if err := usableTrash(dir); err == nil || os.IsNotExist(err) {
 			return dir, nil
 		}
 	}
 	dir := filepath.Join(top, ".Trash-"+uid)
-	if err := ensureTrashDir(dir); err != nil {
+	if err := usableTrash(dir); err != nil && !os.IsNotExist(err) {
 		return "", errNoFileSystemTrash
 	}
 	return dir, nil
@@ -138,11 +134,11 @@ func sharedTrashOK(path string) bool {
 	return info.Mode()&os.ModeSticky != 0
 }
 
-func ensureTrashDir(path string) error {
+// usableTrash reports whether path can be a trash directory. A missing
+// path is os.ErrNotExist and is left for the caller to create. Creating
+// it here would put a trash inside a Candidate that is the top directory.
+func usableTrash(path string) error {
 	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return os.Mkdir(path, 0o700)
-	}
 	if err != nil {
 		return err
 	}

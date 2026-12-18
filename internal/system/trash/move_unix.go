@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+// errNoFileSystemTrash is the failure when this file system's own trash
+// cannot be used, including when that trash would sit inside the Candidate.
+// The Candidate stays. It is not copied to the home trash.
+var errNoFileSystemTrash = errors.New("this file system has no trash, so nothing was moved; use --delete to remove it")
+
 // Mover moves paths into the trash and can put them back. In pins one
 // directory. Open picks the directory for the path. Move never deletes a
 // path it was asked to move.
@@ -58,16 +63,22 @@ func (m Mover) moveRecorded(root, held, record string) error {
 	if err != nil {
 		return err
 	}
+	// A trash inside the Candidate would be renamed with it. That includes
+	// a Candidate that is the top of its file system: both trash directories
+	// are under that top. There is no trash, and the tree stays.
+	if dirInside(recordAbs, trash) {
+		return errNoFileSystemTrash
+	}
 	recorded, err := recordedPath(m, recordAbs, root, trash)
 	if err != nil {
 		return err
 	}
 	files, info := itemDirs(trash)
 	if err := os.MkdirAll(files, 0o700); err != nil {
-		return err
+		return trashCreateErr(m, trash, err)
 	}
 	if err := os.MkdirAll(info, 0o700); err != nil {
-		return err
+		return trashCreateErr(m, trash, err)
 	}
 	name, infoPath, err := place(recorded, recordAbs, files, info)
 	if err != nil {
@@ -120,8 +131,28 @@ func (m Mover) Restore(root, path string) error {
 	return nil
 }
 
+// trashCreateErr turns a failure to create a file system's own trash into
+// the no-trash failure. A home trash or a directory pinned by In keeps the
+// error from the file system.
+func trashCreateErr(m Mover, trash string, err error) error {
+	if m.dir == "" && m.home != "" && trash != filepath.Join(m.home, "Trash") {
+		return errNoFileSystemTrash
+	}
+	return err
+}
+
+func dirInside(parent, child string) bool {
+	parent = filepath.Clean(parent)
+	child = filepath.Clean(child)
+	if parent == "" {
+		return false
+	}
+	return child == parent || strings.HasPrefix(child, parent+string(filepath.Separator))
+}
+
 // place writes the info file for record. The file in the trash takes its
-// name from named, so a record of "." still has the top directory's name.
+// name from named.
+
 func place(record, named, filesDir, infoDir string) (string, string, error) {
 	base := filepath.Base(named)
 	if base == "." || base == ".." || base == string(filepath.Separator) {

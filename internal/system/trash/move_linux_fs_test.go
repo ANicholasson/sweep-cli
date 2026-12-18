@@ -495,25 +495,24 @@ func TestASecondFileSystemHasItsOwnTrash(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.MoveAs(top, held, top); err != nil {
+		err = m.MoveAs(top, held, top)
+		if err == nil || !strings.Contains(err.Error(), "this file system has no trash") || !strings.Contains(err.Error(), "--delete") {
+			t.Fatalf("MoveAs = %v", err)
+		}
+		uid := strconv.Itoa(os.Getuid())
+		if _, statErr := os.Lstat(filepath.Join(top, ".Trash-"+uid)); !os.IsNotExist(statErr) {
+			t.Fatalf("a trash was created inside the Candidate: %v", statErr)
+		}
+		if _, statErr := os.Lstat(filepath.Join(top, ".Trash")); !os.IsNotExist(statErr) {
+			t.Fatalf("a shared trash was created inside the Candidate: %v", statErr)
+		}
+		if err := m.MoveBack(top, held, top); err != nil {
 			t.Fatal(err)
 		}
-		trash := filepath.Join(top, ".Trash-"+strconv.Itoa(os.Getuid()))
-		got, err := os.ReadFile(filepath.Join(trash, "files", filepath.Base(top), "keep.txt"))
-		if err != nil {
-			t.Fatal(err)
+		got, err := os.ReadFile(keep)
+		if err != nil || string(got) != "keep\n" {
+			t.Fatalf("restored bytes %q, %v", got, err)
 		}
-		if string(got) != "keep\n" {
-			t.Fatalf("trashed bytes %q", got)
-		}
-		if _, statErr := os.Lstat(keep); !os.IsNotExist(statErr) {
-			t.Fatalf("keep.txt is still in the Root: %v", statErr)
-		}
-		text := onlyInfo(t, filepath.Join(trash, "info"))
-		if !strings.Contains(text, "Path=.\n") {
-			t.Fatalf("info is %q, want the top directory", text)
-		}
-		assertNotInDataTrash(t, data)
 	})
 
 	t.Run("relative data home", func(t *testing.T) {
