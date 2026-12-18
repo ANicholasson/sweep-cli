@@ -4,7 +4,8 @@ Find and safely reclaim disk space used by developer junk: dependency
 folders, build output, caches and stale git worktrees. Works on
 Windows, Linux and macOS.
 
-Status: early development.
+Status: early development. A Clean is not yet meant for a real directory
+(#126, #127, #128, #134, #135).
 
 ## Usage
 

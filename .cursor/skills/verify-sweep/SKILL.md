@@ -11,7 +11,7 @@ Read `GLOSSARY.md` first and use its words (Root, Candidate, Size, Kind, Reason,
 
 ## Safety, before anything else
 
-- Point sweep at the Fixture of your own run, or at the run's `scratch/`, and nowhere else. A Clean (not built yet) runs against the Fixture only, never a real directory.
+- Point sweep at the Fixture of your own run, or at the run's `scratch/`, and nowhere else. A Clean runs against the Fixture or a run's scratch directory only, until #126, #127, #128, #134 and #135 are closed and the maintainer removes this rule.
 - The Fixture is made only by the fixture tool, which `launch` runs. Never add, edit or delete a path in it by hand; a recipe that needs more state builds it in `$RUN/scratch/`, and a Candidate that should be covered for good goes into `tools/fixture/fixture.go` and the Answer key in a pull request.
 - Read the `Roots` of every Scan output. If any Root lies outside `$RUN`, stop and report it. The helper points `HOME` and `USERPROFILE` at `$RUN/scratch/home`, a copy of the Fixture's home, unless the caller already pointed that variable at a path inside the run. A Scan then adds Shared cache Roots inside the run, a Plan is not written into the Fixture, and a macOS Clean can still point `HOME` at its trash directory.
 - Evidence holds absolute paths under the run directory. Before pasting it into a pull request, replace the run directory with `$RUN` so no machine path lands in the public repo.
@@ -79,7 +79,7 @@ Proof standards:
 
 - Drive the user's path: the built binary with real arguments. Not `go run`, not `run()` from a test, not a fake from `internal/sweeptest`.
 - Capture the action and the result: the evidence directory pairs each argv with its streams and status.
-- Check side effects alongside output. A Scan changes nothing, so every Scan step needs an empty `fixture-changes.txt`. When Clean lands, its steps must show exactly the Candidates gone and every Trap still present, from the listing, not from sweep's report.
+- Check side effects alongside output. A Scan changes nothing, so every Scan step needs an empty `fixture-changes.txt`. A Clean's steps must show exactly the Candidates gone and every Trap still present, from the listing, not from sweep's report.
 - Report a step that could not be reached (for example, a locked directory when running as root or on Windows) as unreachable with the reason. Never report it as passed through another path.
 
 For the pull request body, state the commit from `build.txt`, each step's argv and status, and each Size beside its `du` value, with the run directory replaced by `$RUN`.
