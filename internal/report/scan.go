@@ -177,7 +177,7 @@ func writeLeftovers(out *bytes.Buffer, leftovers []domain.Leftover) {
 	}
 	out.WriteString("\nLeftover, from a Clean that did not finish\n")
 	for _, item := range leftovers {
-		fmt.Fprintf(out, "  %s\n  aside %s\n", item.Path, item.Aside)
+		fmt.Fprintf(out, "  %s\n  aside %s\n", visible.Text(item.Path), visible.Text(item.Aside))
 	}
 }
 

@@ -77,7 +77,7 @@ func writeLeftoverMoves(out *bytes.Buffer, title string, items []domain.Leftover
 	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "PATH\tASIDE")
 	for _, item := range items {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\n", item.Path, item.Aside)
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", visible.Text(item.Path), visible.Text(item.Aside))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")
@@ -91,7 +91,7 @@ func writeNotReached(out *bytes.Buffer, items []clean.Item) {
 	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(columns, "SIZE\tPATH")
 	for _, item := range items {
-		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(item.Size), item.Path)
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(item.Size), visible.Text(item.Path))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")
