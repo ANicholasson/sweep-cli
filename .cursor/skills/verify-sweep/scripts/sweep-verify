@@ -139,6 +139,7 @@ write_shared_caches() {
 	local run=$1 rel
 	while IFS= read -r rel; do
 		case "$rel" in
+		home | home/) die "shared cache root $rel is the home directory" ;;
 		home/*) printf '%s\n' "$run/scratch/home/${rel#home/}" ;;
 		*) die "shared cache root $rel does not start with home/" ;;
 		esac

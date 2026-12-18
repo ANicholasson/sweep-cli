@@ -30,6 +30,12 @@ func TestTwoBuildsAreIdentical(t *testing.T) {
 	}
 }
 
+func TestAnEmptySharedCacheLocationIsNotARoot(t *testing.T) {
+	if _, ok := cacheRoot(domain.InSharedCache{}); ok {
+		t.Error("an empty location is a Root, and a Scan does not add one")
+	}
+}
+
 func TestAnswerKeyMatchesTheFixture(t *testing.T) {
 	matchesAnswerKey(t, built(t))
 }
@@ -79,7 +85,11 @@ func matchesAnswerKey(t *testing.T, dir string) {
 			if !ok {
 				continue
 			}
-			wantCaches = append(wantCaches, "home/"+sharedLocation(w))
+			loc := sharedLocation(w)
+			if loc == "" {
+				continue
+			}
+			wantCaches = append(wantCaches, "home/"+loc)
 		}
 	}
 	if !slices.Equal(key.SharedCaches, wantCaches) {
@@ -330,7 +340,11 @@ func recognised(dir, p string) (string, bool) {
 					return r.Kind.String(), true
 				}
 			case domain.InSharedCache:
-				loc := "home/" + sharedLocation(w)
+				loc := sharedLocation(w)
+				if loc == "" {
+					continue
+				}
+				loc = "home/" + loc
 				if w.Split {
 					if path.Dir(p) == loc {
 						return r.Kind.String(), true
@@ -358,7 +372,11 @@ func inSharedCache(p string) bool {
 			if !ok {
 				continue
 			}
-			loc := "home/" + sharedLocation(w)
+			loc := sharedLocation(w)
+			if loc == "" {
+				continue
+			}
+			loc = "home/" + loc
 			if p == loc || strings.HasPrefix(p, loc+"/") {
 				return true
 			}

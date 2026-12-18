@@ -348,7 +348,8 @@ var key = answerKey{
 
 // sharedCacheRoots lists the Shared cache Roots the Fixture builds, in the
 // order a Scan prints them. That order is the order ecosystems.All reports
-// each InSharedCache Rule.
+// each InSharedCache Rule. An empty location on this operating system is
+// left out, because a Scan does not add one.
 func sharedCacheRoots() []string {
 	var roots []string
 	for _, e := range ecosystems.All() {
@@ -357,10 +358,24 @@ func sharedCacheRoots() []string {
 			if !ok {
 				continue
 			}
-			roots = append(roots, "home/"+cacheLocation(w))
+			root, ok := cacheRoot(w)
+			if !ok {
+				continue
+			}
+			roots = append(roots, root)
 		}
 	}
 	return roots
+}
+
+// cacheRoot is the Fixture path of one Shared cache on this operating
+// system. The second result is false when this system has no location.
+func cacheRoot(w domain.InSharedCache) (string, bool) {
+	loc := cacheLocation(w)
+	if loc == "" {
+		return "", false
+	}
+	return "home/" + loc, true
 }
 
 func cacheLocation(w domain.InSharedCache) string {
