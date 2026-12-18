@@ -290,14 +290,8 @@ func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool)
 			continue
 		}
 		full := filepath.Join(dir, e.Name())
-		// An aside tree is not walked. A record beside a Candidate whose
-		// parent is itself an aside name still has to be read.
-		if strings.Contains(e.Name(), ".aside.") {
-			if err := takeRecords(root, filepath.Join(full, domain.RecordDir), out, seen); err != nil {
-				return err
-			}
-			continue
-		}
+		// A directory whose name is an aside name is still walked. A
+		// record nested under it has to be found. A Link is not followed.
 		if err := walkRecords(root, full, out, seen); err != nil {
 			return err
 		}

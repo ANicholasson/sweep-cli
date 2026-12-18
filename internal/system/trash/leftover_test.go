@@ -400,6 +400,33 @@ func TestANarrowerRootSeesTheRecordBesideTheCandidate(t *testing.T) {
 	}
 }
 
+func TestARecordNestedUnderAnAsideNameIsFound(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, ".parent.aside.1", "app", "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(root, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil || len(left) != 1 || left[0].Path != src || left[0].Aside != held {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	result, err := (Mover{}).PutBack(root, left[0])
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(src, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the Candidate is %q, %v", got, err)
+	}
+}
+
 func TestARecordUnderAnAsideNamedParentIsFound(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, ".cache.aside.1")
