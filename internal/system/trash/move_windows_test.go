@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
@@ -396,13 +397,49 @@ func TestTheRecycleRecordKeepsThePathAndTheSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, ok := parseRecycleInfo(data)
-	if !ok || got != original {
-		t.Fatalf("path = %q, ok %v, want %s", got, ok, original)
+	gotPath, gotSize := decodeRecycleRecord(t, data, original)
+	if gotPath != original {
+		t.Fatalf("path = %q, want %s", gotPath, original)
 	}
-	if binary.LittleEndian.Uint64(data[8:16]) != size {
-		t.Fatalf("size = %d, want %d", binary.LittleEndian.Uint64(data[8:16]), size)
+	if gotSize != size {
+		t.Fatalf("size = %d, want %d", gotSize, size)
 	}
+}
+
+// decodeRecycleRecord reads a version-2 $I file without the production
+// parser. The path length counts UTF-16 code units and includes the NUL,
+// and the file ends at the path.
+func decodeRecycleRecord(t *testing.T, data []byte, abs string) (string, uint64) {
+	t.Helper()
+	if len(data) < 28 {
+		t.Fatalf("the $I record is %d bytes", len(data))
+	}
+	version := binary.LittleEndian.Uint64(data[:8])
+	if version != 2 {
+		t.Fatalf("version %d, want 2", version)
+	}
+	units := utf16.Encode([]rune(abs + "\x00"))
+	n := binary.LittleEndian.Uint32(data[24:28])
+	if int(n) != len(units) {
+		t.Fatalf("path length %d, want %d UTF-16 code units including NUL", n, len(units))
+	}
+	want := 28 + int(n)*2
+	if len(data) != want {
+		t.Fatalf("the $I record is %d bytes, want %d", len(data), want)
+	}
+	chars := make([]uint16, n)
+	for i := range chars {
+		chars[i] = binary.LittleEndian.Uint16(data[28+i*2:])
+	}
+	if chars[len(chars)-1] != 0 {
+		t.Fatal("the path length does not include the NUL")
+	}
+	for i, u := range units {
+		if chars[i] != u {
+			t.Fatalf("the path differs at unit %d", i)
+		}
+	}
+	return string(utf16.Decode(chars[:len(chars)-1])), binary.LittleEndian.Uint64(data[8:16])
 }
 
 func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
