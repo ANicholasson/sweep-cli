@@ -26,7 +26,7 @@ func Open() (Mover, error) {
 	return Mover{home: home}, nil
 }
 
-func (m Mover) locate(abs, root string) (string, error) {
+func (m Mover) locate(abs, root, _ string, _ bool) (string, error) {
 	if m.dir != "" {
 		return m.dir, nil
 	}
@@ -132,6 +132,30 @@ func deviceOf(path string) (uint64, error) {
 		cur = parent
 	}
 }
+
+// refuseMount is the Linux check for a mount inside the tree.
+func refuseMount(string, string) error { return nil }
+
+func volumeTrashReady(Mover, string) bool { return false }
+
+func trashInCandidate(record, root, trash string) bool {
+	if dirInside(record, trash) {
+		return true
+	}
+	info, err := os.Lstat(record)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	resolved, err := resolvedForVolume(record, root)
+	if err != nil {
+		return false
+	}
+	return dirInside(resolved, trash)
+}
+
+// recordedPath is the path stored in the trash info. Linux records a path
+// relative to the top directory when the trash is on another file system.
+func recordedPath(_ Mover, abs, _, _ string) (string, error) { return abs, nil }
 
 func volumeRoot(path string, dev uint64) (string, error) {
 	cur := filepath.Clean(path)

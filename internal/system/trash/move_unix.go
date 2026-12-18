@@ -12,8 +12,14 @@ import (
 	"time"
 )
 
-// Mover moves paths into one trash directory and can put them back.
-// Move never deletes a path it was asked to move. In and Open make a Mover.
+// errNoFileSystemTrash is the failure when this file system's own trash
+// cannot be used, including when that trash would sit inside the Candidate.
+// The Candidate stays. It is not copied to the home trash.
+var errNoFileSystemTrash = errors.New("this file system has no trash, so nothing was moved; use --delete to remove it")
+
+// Mover moves paths into the trash and can put them back. In pins one
+// directory. Open picks the directory for the path. Move never deletes a
+// path it was asked to move.
 type Mover struct {
 	dir  string
 	home string
@@ -50,18 +56,33 @@ func (m Mover) moveRecorded(root, held, record string) error {
 		return err
 	}
 	recordAbs = filepath.Clean(recordAbs)
-	trash, err := m.locate(heldAbs, root)
+	if err := refuseMount(heldAbs, root); err != nil {
+		return err
+	}
+	trash, err := m.locate(heldAbs, root, recordAbs, true)
+	if err != nil {
+		return err
+	}
+	// A trash inside the Candidate would be renamed with it. That includes
+	// a Candidate that is the top of its file system, spelled through a
+	// Link: both trash directories are under that top. There is no trash.
+	if trashInCandidate(recordAbs, root, trash) {
+		return errNoFileSystemTrash
+	}
+	recorded, err := recordedPath(m, recordAbs, root, trash)
 	if err != nil {
 		return err
 	}
 	files, info := itemDirs(trash)
-	if err := os.MkdirAll(files, 0o700); err != nil {
-		return err
+	if !volumeTrashReady(m, trash) {
+		if err := os.MkdirAll(files, 0o700); err != nil {
+			return trashCreateErr(m, trash, err)
+		}
+		if err := os.MkdirAll(info, 0o700); err != nil {
+			return trashCreateErr(m, trash, err)
+		}
 	}
-	if err := os.MkdirAll(info, 0o700); err != nil {
-		return err
-	}
-	name, infoPath, err := place(recordAbs, files, info)
+	name, infoPath, err := place(recorded, recordAbs, files, info)
 	if err != nil {
 		return err
 	}
@@ -84,12 +105,16 @@ func (m Mover) Restore(root, path string) error {
 		return err
 	}
 	abs = filepath.Clean(abs)
-	trash, err := m.locate(abs, root)
+	trash, err := m.locate(abs, root, abs, false)
+	if err != nil {
+		return err
+	}
+	recorded, err := recordedPath(m, abs, root, trash)
 	if err != nil {
 		return err
 	}
 	files, info := itemDirs(trash)
-	name, infoPath, err := find(abs, info)
+	name, infoPath, err := find(recorded, info)
 	if err != nil {
 		return err
 	}
@@ -108,10 +133,41 @@ func (m Mover) Restore(root, path string) error {
 	return nil
 }
 
-func place(abs, filesDir, infoDir string) (string, string, error) {
-	base := filepath.Base(abs)
+// trashCreateErr turns a failure to create a file system's own trash into
+// the no-trash failure. A home trash or a directory pinned by In keeps the
+// error from the file system.
+func trashCreateErr(m Mover, trash string, err error) error {
+	if m.dir == "" && m.home != "" && !isHomeTrash(m, trash) {
+		return errNoFileSystemTrash
+	}
+	return err
+}
+
+// isHomeTrash reports the home trash on Linux ($XDG_DATA_HOME/Trash) and
+// on macOS ($HOME/.Trash). A volume trash is neither of those.
+func isHomeTrash(m Mover, trash string) bool {
+	if m.home == "" {
+		return false
+	}
+	return trash == filepath.Join(m.home, "Trash") || trash == filepath.Join(m.home, ".Trash")
+}
+
+func dirInside(parent, child string) bool {
+	parent = filepath.Clean(parent)
+	child = filepath.Clean(child)
+	if parent == "" {
+		return false
+	}
+	return child == parent || strings.HasPrefix(child, parent+string(filepath.Separator))
+}
+
+// place writes the info file for record. The file in the trash takes its
+// name from named.
+
+func place(record, named, filesDir, infoDir string) (string, string, error) {
+	base := filepath.Base(named)
 	if base == "." || base == ".." || base == string(filepath.Separator) {
-		return "", "", fmt.Errorf("%s has no name", abs)
+		return "", "", fmt.Errorf("%s has no name", named)
 	}
 	for n := 1; n < 100000; n++ {
 		name := base
@@ -123,7 +179,7 @@ func place(abs, filesDir, infoDir string) (string, string, error) {
 		if exists(infoPath) || exists(filePath) {
 			continue
 		}
-		body := "[Trash Info]\nPath=" + escape(abs) + "\nDeletionDate=" + time.Now().Format("2006-01-02T15:04:05") + "\n"
+		body := "[Trash Info]\nPath=" + escape(record) + "\nDeletionDate=" + time.Now().Format("2006-01-02T15:04:05") + "\n"
 		f, err := os.OpenFile(infoPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue

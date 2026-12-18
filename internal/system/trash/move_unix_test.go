@@ -17,6 +17,21 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
+func TestHomeTrashCreateKeepsTheFileSystemError(t *testing.T) {
+	home := Mover{home: filepath.Join(string(filepath.Separator)+"home", "user")}
+	err := errors.New("read-only file system")
+	if got := trashCreateErr(home, filepath.Join(home.home, ".Trash"), err); got != err {
+		t.Fatalf("home trash on macOS: %v", got)
+	}
+	if got := trashCreateErr(home, filepath.Join(home.home, "Trash"), err); got != err {
+		t.Fatalf("home trash on Linux: %v", got)
+	}
+	other := filepath.Join(string(filepath.Separator)+"volumes", "extra", ".Trashes", "1")
+	if got := trashCreateErr(home, other, err); !errors.Is(got, errNoFileSystemTrash) {
+		t.Fatalf("another volume: %v", got)
+	}
+}
+
 func TestTheTrashPassesTheContract(t *testing.T) {
 	sweeptest.TrashContract(t, func(t *testing.T, tree sweeptest.Tree) (clean.Trash, sweeptest.TrashView, string) {
 		top := sweeptest.OnDisk(t, tree)
