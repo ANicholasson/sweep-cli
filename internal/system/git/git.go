@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/safety"
 )
@@ -88,12 +89,15 @@ func (l Local) fileState(path string) safety.State {
 
 func (l Local) ask(path string) safety.State {
 	state, top, ok := l.askNearest(path)
-	if !ok || state != safety.Untracked {
-		if !ok {
-			return safety.Unknown
-		}
+	if !ok {
+		return safety.Unknown
+	}
+	if state == safety.Tracked || state == safety.Unknown {
 		return state
 	}
+	// The path git opened can be the target of a junction or a bind mount.
+	// A repository on the caller's spelling is not a parent of that target,
+	// and it can still track the directory.
 	above, ok := l.reposAbove(top, path)
 	if !ok {
 		return safety.Unknown
@@ -101,7 +105,7 @@ func (l Local) ask(path string) safety.State {
 	if above {
 		return safety.Tracked
 	}
-	return safety.Untracked
+	return state
 }
 
 // askNearest asks only the repository git answers from for path. It does
@@ -176,36 +180,96 @@ func (l Local) caseTracked(top, path string) (bool, bool) {
 	return l.tracks(top, path)
 }
 
-// reposAbove reports whether a repository above top tracks a file beneath
-// path. top is the work tree git already answered from. The directory that
-// holds .git is not always that repository's work tree: core.worktree can
-// name another one, and the pathspec is relative to the work tree.
+// reposAbove reports whether a repository above top, or above the caller's
+// spelling of path, tracks a file beneath path. top is the work tree git
+// already answered from. The directory that holds .git is not always that
+// repository's work tree: core.worktree can name another one, and a junction
+// or a bind mount means the caller's spelling is not inside the directory
+// git opened. The pathspec is relative to the work tree.
 func (l Local) reposAbove(top, path string) (bool, bool) {
-	dir := filepath.Clean(top)
+	seen := map[string]bool{}
+	if top != "" {
+		seen[filepath.Clean(top)] = true
+		hit, ok := l.reposFrom(filepath.Dir(filepath.Clean(top)), path, seen)
+		if !ok || hit {
+			return hit, ok
+		}
+	}
+	return l.reposOnSpelling(path, seen)
+}
+
+// reposOnSpelling walks the parents of path as the caller spelled it.
+// filepath.Dir does not follow a junction or a bind mount, so a repository
+// above that link is asked. A symlink stops the walk: a repository above
+// the link does not contain the directory the link points at.
+func (l Local) reposOnSpelling(path string, seen map[string]bool) (bool, bool) {
+	if path == "" {
+		return false, true
+	}
+	dir := filepath.Clean(path)
 	for {
+		info, err := os.Lstat(dir)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return false, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false, true
+		}
+		holds, unreadable := gitEntry(parent)
+		if unreadable {
+			return false, false
+		}
+		if holds {
+			root, ok := l.toplevel(parent)
+			if !ok {
+				return false, false
+			}
+			if !seen[root] {
+				seen[root] = true
+				tracked, ok := l.tracks(root, path)
+				if !ok {
+					return false, false
+				}
+				if tracked {
+					return true, true
+				}
+			}
+		}
+		dir = parent
+	}
+}
+
+// reposFrom walks dir and its parents for a repository other than the ones
+// in seen. filepath.Dir does not follow a junction or a bind mount, so a
+// repository above the link is still found.
+func (l Local) reposFrom(dir, path string, seen map[string]bool) (bool, bool) {
+	for {
+		holds, unreadable := gitEntry(dir)
+		if unreadable {
+			return false, false
+		}
+		if holds {
+			root, ok := l.toplevel(dir)
+			if !ok {
+				return false, false
+			}
+			if !seen[root] {
+				seen[root] = true
+				tracked, ok := l.tracks(root, path)
+				if !ok {
+					return false, false
+				}
+				if tracked {
+					return true, true
+				}
+			}
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return false, true
 		}
 		dir = parent
-		holds, unreadable := gitEntry(dir)
-		if unreadable {
-			return false, false
-		}
-		if !holds {
-			continue
-		}
-		root, ok := l.toplevel(dir)
-		if !ok {
-			return false, false
-		}
-		tracked, ok := l.tracks(root, path)
-		if !ok {
-			return false, false
-		}
-		if tracked {
-			return true, true
-		}
 	}
 }
 
@@ -240,16 +304,14 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 	}
 	// One directory can have several names. The index may use any of them.
 	hit, ok := l.anyListed(repo, rels)
-	if !ok || hit || runtime.GOOS != "windows" {
+	if !ok || hit {
 		return hit, ok
 	}
-	// A junction is another name, and it may be the one in the index.
-	// The spelling above is the path git could open.
-	more, inside, ok := junctionNames(repo, path)
+	more, in, ok := l.indexNames(repo, path, rels)
 	if !ok {
 		return false, false
 	}
-	if !inside {
+	if !in {
 		return false, true
 	}
 	return l.anyListed(repo, more)
@@ -292,9 +354,17 @@ func (l Local) listed(repo, rel string) (bool, bool) {
 }
 
 func relUnder(top, path string) (rels []string, inside, ok bool) {
+	// The caller's spelling is the name on the way through a junction or a
+	// bind mount. Resolving that link first would ask a different name.
+	if rel, found := relWithin(filepath.Clean(top), filepath.Clean(path), foldCase()); found {
+		rels = append(rels, rel)
+	}
 	topReal, topErr := evalOpened(top)
 	pathReal, pathErr := evalOpened(path)
 	if topErr != nil || pathErr != nil {
+		if len(rels) > 0 {
+			return rels, true, true
+		}
 		root, target := top, path
 		if topErr == nil {
 			root = topReal
@@ -307,7 +377,13 @@ func relUnder(top, path string) (rels []string, inside, ok bool) {
 	topReal = filepath.Clean(topReal)
 	pathReal = filepath.Clean(pathReal)
 	if rel, ok := relWithin(topReal, pathReal, foldCase()); ok {
-		return []string{rel}, true, true
+		if len(rels) == 0 || rels[0] != rel {
+			rels = append(rels, rel)
+		}
+		return rels, true, true
+	}
+	if len(rels) > 0 {
+		return rels, true, true
 	}
 	// EvalSymlinks does not give every name of one directory the same
 	// spelling. The directory itself still decides.
@@ -434,11 +510,35 @@ func aliasInside(root, path string) ([]string, bool, bool) {
 	return found, true, true
 }
 
-// junctionNames reports every junction inside root that is path, or a
-// parent of path, under another name. A symlink is not one of those names.
-// A broken symlink does not fail the walk. A search that cannot be finished
-// is not an answer.
-func junctionNames(root, path string) ([]string, bool, bool) {
+// indexedDir is one directory named in a repository's index. info is the
+// directory Stat reached, so a chain of junctions is the directory at the
+// end of the chain. rel is the index spelling, which is what git tracks.
+type indexedDir struct {
+	info os.FileInfo
+	rel  string
+}
+
+// indexedRepo is the directories named in one repository's index. err is
+// set when the listing could not be read. The work tree is not walked:
+// untracked dependency directories are not in the index.
+type indexedRepo struct {
+	dirs []indexedDir
+	err  error
+}
+
+// indexedRepos remembers each repository's directories for the process.
+// A Scan asks many paths in one repository; the index is read once.
+var indexedRepos sync.Map
+
+// indexNames reports index spellings of path, or of a parent of path, that
+// were not already asked. Names come from the index. A symlink is not one
+// of them, and a broken symlink does not fail the read. A failed listing is
+// not an answer.
+func (l Local) indexNames(repo, path string, asked []string) ([]string, bool, bool) {
+	idx, ok := l.repoIndex(repo)
+	if !ok {
+		return nil, false, false
+	}
 	type ancestor struct {
 		info   os.FileInfo
 		suffix string
@@ -463,56 +563,117 @@ func junctionNames(root, path string) ([]string, bool, bool) {
 		down = append([]string{filepath.Base(dir)}, down...)
 		dir = parent
 	}
+	skip := map[string]bool{}
+	for _, rel := range asked {
+		skip[rel] = true
+	}
 	var found []string
 	seen := map[string]bool{}
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if p != root && d.IsDir() && d.Name() == ".git" {
-			return fs.SkipDir
-		}
-		// Only a junction is another name here. A symlink, including a
-		// broken one, is not, and it does not stop the walk.
-		if d.Type()&fs.ModeSymlink != 0 || d.Type()&fs.ModeIrregular == 0 {
-			return nil
-		}
-		info, ok, err := followedDir(p, d)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
+	for _, d := range idx.dirs {
 		for _, a := range ancs {
-			if !os.SameFile(info, a.info) {
+			if !os.SameFile(d.info, a.info) {
 				continue
 			}
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
+			rel := d.rel
 			switch {
 			case rel == ".":
 				rel = a.suffix
 			case a.suffix != ".":
 				rel = rel + "/" + a.suffix
 			}
-			if !seen[rel] {
-				seen[rel] = true
-				found = append(found, rel)
+			if skip[rel] || seen[rel] {
+				continue
 			}
+			seen[rel] = true
+			found = append(found, rel)
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, false, false
 	}
 	if len(found) == 0 {
 		return nil, false, true
 	}
 	return found, true, true
+}
+
+func (l Local) repoIndex(repo string) (*indexedRepo, bool) {
+	key := l.Bin + "\x00" + filepath.Clean(repo)
+	if v, ok := indexedRepos.Load(key); ok {
+		got := v.(*indexedRepo)
+		if got.err != nil {
+			return nil, false
+		}
+		return got, true
+	}
+	built := l.readRepoIndex(repo)
+	actual, _ := indexedRepos.LoadOrStore(key, built)
+	got := actual.(*indexedRepo)
+	if got.err != nil {
+		return nil, false
+	}
+	return got, true
+}
+
+func (l Local) readRepoIndex(repo string) *indexedRepo {
+	out, err := l.git(repo, "ls-files", "-z")
+	if err != nil {
+		return &indexedRepo{err: err}
+	}
+	var dirs []indexedDir
+	seen := map[string]bool{}
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		for _, d := range dirPrefixes(repo, string(rec)) {
+			if seen[d.rel] {
+				continue
+			}
+			seen[d.rel] = true
+			dirs = append(dirs, d)
+		}
+	}
+	return &indexedRepo{dirs: dirs}
+}
+
+// dirPrefixes is each directory along an index path. Stat follows a junction,
+// including one junction inside another, and the index spelling is kept. A
+// symlink stops the path: it is not a directory name, and neither is anything
+// under it. A missing component or a broken symlink stops the path and is
+// not a failed read.
+func dirPrefixes(repo, relFile string) []indexedDir {
+	parts := strings.FieldsFunc(relFile, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) < 2 {
+		return nil
+	}
+	var out []indexedDir
+	cur := repo
+	rel := ""
+	for _, part := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, part)
+		if rel == "" {
+			rel = part
+		} else {
+			rel += "/" + part
+		}
+		info, err := os.Lstat(cur)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return out
+		}
+		var id os.FileInfo
+		switch {
+		case info.Mode()&fs.ModeIrregular != 0:
+			st, err := os.Stat(cur)
+			if err != nil || !st.IsDir() {
+				return out
+			}
+			id = st
+		case info.IsDir():
+			id = info
+		default:
+			return out
+		}
+		out = append(out, indexedDir{info: id, rel: rel})
+	}
+	return out
 }
 
 // followedDir is the directory p names. A symlink is not one, including a
