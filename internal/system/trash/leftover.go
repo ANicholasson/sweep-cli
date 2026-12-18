@@ -4,6 +4,7 @@ package trash
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,15 +16,8 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 )
 
-// leftoverDir is the directory inside a Root that holds one file per
-// Leftover. The file is written and the directory is synced before the
-// Candidate is renamed, so a stop at any later point can still name both
-// paths. A Candidate that is its own Root keeps this directory where it is
-// while its other children move.
-const leftoverDir = ".sweep-leftovers"
-
 // Read lists every Leftover record under roots. A directory that cannot
-// be listed is skipped. A record directory that cannot be read is an error.
+// be listed is skipped. A record directory that is a Link is an error.
 // The same record found under two Roots is listed once.
 func Read(roots []string) ([]domain.Leftover, error) {
 	var out []domain.Leftover
@@ -32,7 +26,11 @@ func Read(roots []string) ([]domain.Leftover, error) {
 		if root == "" {
 			continue
 		}
-		if err := walkRecords(root, &out, seen); err != nil {
+		abs, err := absClean(root)
+		if err != nil {
+			return nil, err
+		}
+		if err := walkRecords(abs, abs, &out, seen); err != nil {
 			return nil, err
 		}
 	}
@@ -48,13 +46,14 @@ func (Mover) Clear(root, path string) error {
 	if err != nil {
 		return err
 	}
-	return forget(root, path)
+	return dropRecord(root, filepath.Join(root, domain.RecordDir), path)
 }
 
-// PutBack puts item back at its original path. A Candidate that is its own
-// Root gets its children back, and a child whose name is already there stays
-// in the aside directory. Any other original path that is already there is
-// left alone and the record stays.
+// PutBack puts item back at its original path. Both paths must sit beneath
+// root, and a Link on the way is refused, before anything is moved. A
+// Candidate that is its own Root gets its children back, and a child whose
+// name is already there stays in the aside directory. Any other original
+// path that is already there is left alone and the record stays.
 func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error) {
 	rootAbs, err := absClean(root)
 	if err != nil {
@@ -62,6 +61,19 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	}
 	path := item.Path
 	aside := item.Aside
+	if err := beneathRoot(rootAbs, path); err != nil {
+		return 0, err
+	}
+	if err := beneathRoot(rootAbs, aside); err != nil {
+		return 0, err
+	}
+	dir := item.Dir
+	if dir == "" {
+		dir = filepath.Join(rootAbs, domain.RecordDir)
+	}
+	if err := beneathRoot(rootAbs, dir); err != nil {
+		return 0, err
+	}
 	asideInfo, asideErr := os.Lstat(aside)
 	pathInfo, pathErr := os.Lstat(path)
 	switch {
@@ -70,7 +82,7 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 	case pathErr != nil && !os.IsNotExist(pathErr):
 		return 0, pathErr
 	case asideErr != nil:
-		if err := forget(rootAbs, path); err != nil {
+		if err := dropRecord(rootAbs, dir, path); err != nil {
 			return 0, err
 		}
 		return clean.PutCleared, nil
@@ -82,7 +94,7 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 		if stayed {
 			return clean.PutLeft, nil
 		}
-		if err := forget(rootAbs, path); err != nil {
+		if err := dropRecord(rootAbs, dir, path); err != nil {
 			return 0, err
 		}
 		return clean.PutRestored, nil
@@ -95,198 +107,137 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 		}
 		return 0, err
 	}
-	if err := forget(rootAbs, path); err != nil {
+	if err := dropRecord(rootAbs, dir, path); err != nil {
 		return 0, err
 	}
 	return clean.PutRestored, nil
 }
 
 // note writes a durable record of path and aside inside root before a rename.
-// An earlier record for path is removed first.
+// A record that already names a different aside for path is left in place.
 func note(root, path, aside string) error {
-	dir := filepath.Join(root, leftoverDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	if err := syncDir(filepath.Dir(dir)); err != nil {
-		return err
-	}
-	if err := forget(root, path); err != nil {
-		return err
-	}
-	id, err := nextID(dir)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.WriteString(path + "\n" + aside + "\n"); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, id)); err != nil {
-		return err
-	}
-	ok = true
-	return syncDir(dir)
+	return saveRecord(root, path, aside)
 }
 
-// forgetEither removes a record named by any of paths. The root is cleaned
-// first. An error leaves the record for the next Clean.
+// forget removes the record for path from the Root's own record directory.
+func forget(root, path string) error {
+	return dropRecord(root, filepath.Join(root, domain.RecordDir), path)
+}
+
+// forgetEither removes a record named by any of paths from the Root's own
+// record directory. An error leaves the record for the next Clean.
 func forgetEither(root string, paths ...string) {
 	rootAbs, err := absClean(root)
 	if err != nil {
 		return
 	}
+	dir := filepath.Join(rootAbs, domain.RecordDir)
 	for _, p := range paths {
-		_ = forget(rootAbs, p)
+		_ = dropRecord(rootAbs, dir, p)
 	}
 }
 
-// forget removes the record whose original path or aside path is path.
-// A missing record is not an error. root is already clean and absolute.
-func forget(root, path string) error {
-	dir := filepath.Join(root, leftoverDir)
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil
-	}
+// beneathRoot reports whether path is path or beneath root, and whether
+// every existing component from root is a real directory or the final file.
+// A Link on the way is refused. A missing final component is allowed.
+func beneathRoot(root, path string) error {
+	abs, err := absClean(path)
 	if err != nil {
 		return err
 	}
-	removed := false
+	if abs != root && !contains(root, abs) {
+		return fmt.Errorf("%s is outside the Root %s", path, root)
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s is outside the Root %s", path, root)
+	}
+	cur := root
+	info, err := os.Lstat(cur)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a Link", cur)
+	}
+	if rel == "." {
+		return nil
+	}
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		if name == "" || name == "." {
+			continue
+		}
+		cur = filepath.Join(cur, name)
+		info, err = os.Lstat(cur)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a Link", cur)
+		}
+	}
+	return nil
+}
+
+func marshalRecord(path, aside string) []byte {
+	return []byte(strconv.Quote(path) + "\n" + strconv.Quote(aside) + "\n")
+}
+
+func unmarshalRecord(data []byte) (domain.Leftover, bool) {
+	text := strings.TrimSuffix(string(data), "\n")
+	line, rest, ok := strings.Cut(text, "\n")
+	if !ok || strings.Contains(rest, "\n") {
+		return domain.Leftover{}, false
+	}
+	path, err := strconv.Unquote(line)
+	if err != nil {
+		return domain.Leftover{}, false
+	}
+	aside, err := strconv.Unquote(rest)
+	if err != nil || path == "" || aside == "" {
+		return domain.Leftover{}, false
+	}
+	return domain.Leftover{Path: path, Aside: aside}, true
+}
+
+func walkRecords(root, dir string, out *[]domain.Leftover, seen map[string]bool) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
 	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if e.Name() != domain.RecordDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		full := filepath.Join(dir, e.Name())
-		item, ok := readRecord(full)
-		if !ok {
-			continue
-		}
-		if item.Path != path && item.Aside != path {
-			continue
-		}
-		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+		items, err := readRecordDir(root, full)
+		if err != nil {
 			return err
 		}
-		removed = true
-	}
-	if !removed {
-		return nil
-	}
-	left, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	if len(left) == 0 {
-		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return syncDir(filepath.Dir(dir))
-	}
-	return syncDir(dir)
-}
-
-func nextID(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-	used := map[string]bool{}
-	for _, e := range entries {
-		used[e.Name()] = true
-	}
-	for n := 1; n < 100000; n++ {
-		id := strconv.Itoa(n)
-		if !used[id] {
-			return id, nil
-		}
-	}
-	return "", errors.New("no free name")
-}
-
-func walkRecords(dir string, out *[]domain.Leftover, seen map[string]bool) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	for _, e := range entries {
-		if e.Name() != leftoverDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		if err := readRecordDir(filepath.Join(dir, e.Name()), out, seen); err != nil {
-			return err
+		for _, item := range items {
+			key := item.Path + "\n" + item.Aside
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			*out = append(*out, item)
 		}
 	}
 	for _, e := range entries {
-		if e.Name() == leftoverDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+		if e.Name() == domain.RecordDir || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		if strings.Contains(e.Name(), ".aside.") {
 			continue
 		}
-		if err := walkRecords(filepath.Join(dir, e.Name()), out, seen); err != nil {
+		if err := walkRecords(root, filepath.Join(dir, e.Name()), out, seen); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func readRecordDir(dir string, out *[]domain.Leftover, seen map[string]bool) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		item, ok := readRecord(filepath.Join(dir, e.Name()))
-		if !ok {
-			continue
-		}
-		key := item.Path + "\n" + item.Aside
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		*out = append(*out, item)
-	}
-	return nil
-}
-
-func readRecord(path string) (domain.Leftover, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return domain.Leftover{}, false
-	}
-	text := string(data)
-	original, aside, ok := strings.Cut(text, "\n")
-	if !ok {
-		return domain.Leftover{}, false
-	}
-	aside = strings.TrimSuffix(aside, "\n")
-	if original == "" || aside == "" || strings.Contains(aside, "\n") {
-		return domain.Leftover{}, false
-	}
-	return domain.Leftover{Path: original, Aside: aside}, true
 }
 
 // restoreChildren moves the names in held back into path. A name that is
@@ -325,25 +276,6 @@ func restoreChildren(root, held, path string) (stayed bool, err error) {
 		return true, nil
 	}
 	return false, removeEmptyName(root, filepath.Dir(held), filepath.Base(held))
-}
-
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	err = f.Sync()
-	cerr := f.Close()
-	if err != nil {
-		if syncUnsupported(err) {
-			return nil
-		}
-		return err
-	}
-	return cerr
 }
 
 func syncUnsupported(err error) bool {

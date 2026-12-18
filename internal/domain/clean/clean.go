@@ -176,7 +176,7 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 		stop = func() bool { return false }
 	}
 	out := Result{How: removal}
-	restored := map[string]bool{}
+	hold := map[string]bool{}
 	for _, root := range p.Roots {
 		items, err := bin.Records(string(root))
 		if err != nil {
@@ -188,14 +188,16 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			if putErr != nil {
 				out.Failed = append(out.Failed, Failure{Item: Item{Path: item.Path}, Err: putErr})
 				out.Left = append(out.Left, item)
+				hold[item.Path] = true
 				continue
 			}
 			switch result {
 			case PutRestored:
 				out.Restored = append(out.Restored, item)
-				restored[item.Path] = true
+				hold[item.Path] = true
 			case PutLeft:
 				out.Left = append(out.Left, item)
+				hold[item.Path] = true
 			}
 		}
 	}
@@ -207,7 +209,7 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			}
 			return out
 		}
-		if restored[c.Path] {
+		if hold[c.Path] {
 			continue
 		}
 		root, how := reach(files, p.Roots, c.Path)

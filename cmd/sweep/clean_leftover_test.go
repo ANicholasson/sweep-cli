@@ -13,26 +13,32 @@ import (
 	"time"
 )
 
+// TestAKilledCleanNamesTheLeftoverAndPutsItBack drives a Clean of the
+// Fixture, kills it once the aside name exists, and shows the next Scan
+// and the next Clean. A record whose paths sit outside the Root, and a
+// record directory that is a Link, are not states a Clean of the Fixture
+// writes. Those are tests in the trash package.
 func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 	b := build(t)
-	dir := t.TempDir()
-	app := filepath.Join(dir, "app")
-	modules := filepath.Join(app, "node_modules")
-	if err := os.MkdirAll(modules, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(app, "package.json"), []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 4000; i++ {
-		name := filepath.Join(modules, fmt.Sprintf("f%05d.txt", i))
-		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
+	dir, key := b.buildFixture(t)
+	b.data = filepath.Join(t.TempDir(), "trash")
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	root := at(key.Root)
+	var modules string
+	for _, c := range key.Candidates {
+		if c.Path == "projects/stale-app/node_modules" {
+			modules = at(c.Path)
 		}
 	}
+	if modules == "" {
+		t.Fatal("the Fixture has no projects/stale-app/node_modules")
+	}
+	aside := filepath.Join(filepath.Dir(modules), ".node_modules.aside.1")
 	before := contentListing(t, dir)
 	plan := filepath.Join(t.TempDir(), "plan.json")
-	dry := b.run(t, dir, "clean", "--dry-run", "--all", "--no-shared-caches", "--plan", plan, dir)
+	// A long Stale threshold leaves every Candidate unpicked except the one
+	// named with --pick, so the Clean that follows has only that Candidate.
+	dry := b.run(t, dir, "clean", "--dry-run", "--stale-days", "100000", "--no-shared-caches", "--plan", plan, "--pick", modules, root)
 	if dry.status != 0 || dry.stderr != "" {
 		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
 	}
@@ -43,7 +49,6 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	aside := filepath.Join(app, ".node_modules.aside.1")
 	dead := make(chan error, 1)
 	go func() { dead <- cmd.Wait() }()
 	seen := false
@@ -61,7 +66,6 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 			}
 			break
 		}
-		time.Sleep(time.Millisecond)
 	}
 	if !seen {
 		_ = cmd.Process.Kill()
@@ -71,7 +75,7 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 		t.Fatal("the Clean finished after the aside name appeared")
 	}
 
-	scanned := b.run(t, dir, "scan", "--no-shared-caches", dir)
+	scanned := b.run(t, dir, "scan", "--no-shared-caches", root)
 	if scanned.status != 1 {
 		t.Fatalf("scan exit %d, stderr %q\n%s", scanned.status, scanned.stderr, scanned.stdout)
 	}
@@ -79,7 +83,7 @@ func TestAKilledCleanNamesTheLeftoverAndPutsItBack(t *testing.T) {
 		t.Fatalf("the Scan did not name the leftover:\n%s", scanned.stdout)
 	}
 
-	dryLeft := b.run(t, dir, "clean", "--dry-run", "--all", "--no-shared-caches", "--plan", filepath.Join(t.TempDir(), "again.json"), dir)
+	dryLeft := b.run(t, dir, "clean", "--dry-run", "--all", "--no-shared-caches", "--plan", filepath.Join(t.TempDir(), "again.json"), root)
 	if dryLeft.status != 1 || !strings.Contains(dryLeft.stdout, modules) || !strings.Contains(dryLeft.stdout, aside) {
 		t.Fatalf("dry run exit %d, stderr %q\n%s", dryLeft.status, dryLeft.stderr, dryLeft.stdout)
 	}
@@ -103,6 +107,14 @@ func contentListing(t *testing.T, dir string) map[string]string {
 		rel, err := filepath.Rel(dir, p)
 		if err != nil {
 			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			found[rel] = "link " + target
+			return nil
 		}
 		if d.IsDir() {
 			found[rel] = "dir"

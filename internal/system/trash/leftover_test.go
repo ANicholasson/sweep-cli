@@ -5,6 +5,7 @@ package trash
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -33,10 +34,10 @@ func TestRenameAsideRecordsTheAsideBeforeItCanBeLost(t *testing.T) {
 	if len(left) != 1 || left[0].Path != src || left[0].Aside != held {
 		t.Fatalf("records %+v, want %s and %s", left, src, held)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, leftoverDir)); err != nil {
+	if _, err := os.Lstat(filepath.Join(dir, domain.RecordDir)); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(held, leftoverDir) {
+	if strings.Contains(held, domain.RecordDir) {
 		t.Fatalf("the aside path is inside the record directory: %s", held)
 	}
 
@@ -47,7 +48,7 @@ func TestRenameAsideRecordsTheAsideBeforeItCanBeLost(t *testing.T) {
 	if err != nil || len(left) != 0 {
 		t.Fatalf("record left after move back: %+v, %v", left, err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, leftoverDir)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(dir, domain.RecordDir)); !os.IsNotExist(err) {
 		t.Fatalf("the record directory is still there: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(src, "keep.txt"))
@@ -132,6 +133,132 @@ func TestPutBackOfARootMovesChildrenBack(t *testing.T) {
 	}
 	if _, err := os.Lstat(held); !os.IsNotExist(err) {
 		t.Fatalf("the aside directory is still there: %v", err)
+	}
+}
+
+func TestARecordKeepsANewlineInsideAPath(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a\nb")
+	aside := filepath.Join(root, "c\nd")
+	if err := note(root, path, aside); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil || len(left) != 1 || left[0].Path != path || left[0].Aside != aside {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+}
+
+func TestALinkRecordDirectoryIsNotFollowed(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(dir, "outside")
+	root := filepath.Join(dir, "root")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, domain.RecordDir)); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "node_modules")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := (Mover{}).RenameAside(root, src)
+	if err == nil {
+		t.Fatal("the record directory Link was followed")
+	}
+	entries, rerr := os.ReadDir(outside)
+	if rerr != nil || len(entries) != 0 {
+		t.Fatalf("the Link target holds %v, %v", entries, rerr)
+	}
+	if _, err := os.Lstat(src); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPutBackRefusesAPathOutsideTheRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "landed")
+	_, err := (Mover{}).PutBack(root, domain.Leftover{Path: dest, Aside: outside})
+	if err == nil {
+		t.Fatal("a path outside the Root was restored")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatalf("the outside tree was moved: %v", err)
+	}
+}
+
+func TestPutBackClearsTheRecordWhereItWasFound(t *testing.T) {
+	parent := t.TempDir()
+	app := filepath.Join(parent, "app")
+	src := filepath.Join(app, "node_modules")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (Mover{}).RenameAside(app, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{parent})
+	if err != nil || len(left) != 1 || left[0].Dir != filepath.Join(app, domain.RecordDir) {
+		t.Fatalf("records %+v, %v", left, err)
+	}
+	result, err := (Mover{}).PutBack(parent, left[0])
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("result %v, %v", result, err)
+	}
+	if _, err := os.Lstat(filepath.Join(src, "keep.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(held); !os.IsNotExist(err) {
+		t.Fatalf("the aside name is still there: %v", err)
+	}
+	again, err := Read([]string{parent})
+	if err != nil || len(again) != 0 {
+		t.Fatalf("record left in the child: %+v, %v", again, err)
+	}
+}
+
+func TestADifferentAsideIsNotForgotten(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "node_modules")
+	aside := filepath.Join(root, ".node_modules.aside.1")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := note(root, path, aside); err != nil {
+		t.Fatal(err)
+	}
+	err := note(root, path, filepath.Join(root, ".node_modules.aside.2"))
+	if err == nil {
+		t.Fatal("a second record replaced the first")
+	}
+	left, rerr := Read([]string{root})
+	if rerr != nil || len(left) != 1 || left[0].Aside != aside {
+		t.Fatalf("records %+v, %v", left, rerr)
 	}
 }
 

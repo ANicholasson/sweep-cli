@@ -123,7 +123,7 @@ Leaving a Candidate in place during a Clean because a Safety rule said so, repor
 _Avoid_: failure, error
 
 **Leftover**:
-A record a Clean leaves when it stops after choosing an aside path and before the Candidate is trashed, deleted, or back at its path. It names the original path and the aside path. It is written inside the Root before the rename, and removed once the Candidate is trashed, deleted, or back at its path. A Scan, a dry run, a Clean and the screen say when one is left.
+A record a Clean leaves when it stops after choosing an aside path and before the Candidate is trashed, deleted, or back at its path. It names the original path and the aside path. It is written inside the Root before the rename, and removed once the Candidate is trashed, deleted, or back at its path. The files that hold it are not part of a Project's Last used. A Scan, a dry run, a Clean and the screen say when one is left.
 
 ### Proving it works
 

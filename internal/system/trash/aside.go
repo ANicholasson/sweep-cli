@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ANicholasson/sweep-cli/internal/domain"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
 )
 
@@ -174,7 +175,7 @@ func moveChildren(root, path, dest, aside string) error {
 		return err
 	}
 	for _, name := range names {
-		if name == "." || name == ".." || name == aside || name == leftoverDir {
+		if name == "." || name == ".." || name == aside || name == domain.RecordDir {
 			continue
 		}
 		if err := moveNew(filepath.Join(path, name), root, filepath.Join(dest, name), root); err != nil {

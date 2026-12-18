@@ -368,6 +368,10 @@ func TestALeftoverStaysWhenThePathIsAlreadyThere(t *testing.T) {
 	if !containsName(namesIn(t, files, aside), "keep.txt") {
 		t.Fatal("the aside tree was moved")
 	}
+	notes, err := bin.Records(sweeptest.Top)
+	if err != nil || len(notes) != 1 || notes[0].Aside != aside {
+		t.Fatalf("the record is %+v, %v", notes, err)
+	}
 }
 
 func TestARootLeftoverGetsItsChildrenBack(t *testing.T) {
