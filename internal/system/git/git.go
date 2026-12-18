@@ -428,8 +428,7 @@ func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
 	if err != nil {
 		return nil, false, nil
 	}
-	target = strings.TrimPrefix(target, `\??\`)
-	target = strings.TrimPrefix(target, `\\?\`)
+	target = ntToDOS(target)
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(p), target)
 	}
@@ -438,6 +437,32 @@ func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
 		return nil, false, nil
 	}
 	return followed, true, nil
+}
+
+// ntToDOS turns a junction target from the NT namespace into a path Stat
+// can open. A UNC target and a volume target stay absolute. A drive path
+// drops the prefix. A relative target is left for the caller to join.
+func ntToDOS(target string) string {
+	switch {
+	case strings.HasPrefix(target, `\??\UNC\`):
+		return `\\` + target[len(`\??\UNC\`):]
+	case strings.HasPrefix(target, `\??\Volume{`):
+		return `\\?\` + target[len(`\??\`):]
+	case strings.HasPrefix(target, `\??\`):
+		return target[len(`\??\`):]
+	case strings.HasPrefix(target, `\\?\UNC\`):
+		return `\\` + target[len(`\\?\UNC\`):]
+	case strings.HasPrefix(target, `\\?\Volume{`):
+		return target
+	case strings.HasPrefix(target, `\\?\`):
+		rest := target[len(`\\?\`):]
+		if len(rest) >= 2 && rest[1] == ':' {
+			return rest
+		}
+		return target
+	default:
+		return target
+	}
 }
 
 // relWithin is path relative to top, using slashes. On macOS and Windows a
