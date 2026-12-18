@@ -14,27 +14,24 @@ import (
 	"time"
 )
 
+// The Fixture's git answers, so these tests put a stand-in that never
+// returns on PATH. Sweep does not report how many git processes it started.
+// The stand-in's log is that count. The two Candidates under
+// projects/tracked-app are one repository. --no-shared-caches leaves the
+// Fixture's other roots out, so one start is that repository.
 func TestAScanEndsWhenGitNeverAnswers(t *testing.T) {
-	b := build(t)
-	top := t.TempDir()
-	app := filepath.Join(top, "app")
-	modules := filepath.Join(app, "node_modules")
-	other := filepath.Join(app, "other", "node_modules")
-	for _, dir := range []string{modules, other} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
+	b, dir, root, paths := trackedPair(t)
+	before := listing(t, dir)
+	t.Cleanup(func() {
+		for _, d := range differences(before, listing(t, dir)) {
+			t.Errorf("the Fixture changed during a Scan: %s", d)
 		}
-	}
-	writeFile(t, filepath.Join(app, "package.json"), "{}\n")
-	writeFile(t, filepath.Join(modules, "a.js"), "x\n")
-	writeFile(t, filepath.Join(app, "other", "package.json"), "{}\n")
-	writeFile(t, filepath.Join(other, "b.js"), "x\n")
-	command(t, "git", "-C", app, "init", "-q", "-b", "main")
-
+	})
 	binDir, log, pids := stallGit(t)
 	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+binDir, "SWEEP_GIT_LOG="+log, "SWEEP_GIT_PID="+pids)
+
 	started := time.Now()
-	got := b.runWithin(t, 20*time.Second, top, env, "scan", "--json", "--no-shared-caches", app)
+	got := b.runWithin(t, 20*time.Second, dir, env, "scan", "--json", "--no-shared-caches", root)
 	elapsed := time.Since(started)
 	if got.status != 1 || got.stderr != "" {
 		t.Fatalf("sweep scan --json: exit status %d, stderr %q, want 1\n%s", got.status, got.stderr, got.stdout)
@@ -46,40 +43,45 @@ func TestAScanEndsWhenGitNeverAnswers(t *testing.T) {
 	if len(out.Unreadable) != 0 {
 		t.Errorf("unreadable = %+v, want none", out.Unreadable)
 	}
-	named := map[string]bool{}
+	for _, path := range paths {
+		if !unansweredPath(t, out, path) {
+			t.Errorf("unanswered = %+v, want %s", out.Unanswered, path)
+		}
+	}
 	for _, u := range out.Unanswered {
 		if u.Error != "git could not answer" {
 			t.Errorf("unanswered %s error = %q, want git could not answer", u.Path, u.Error)
 		}
-		for _, path := range []string{modules, other} {
-			if sameDir(t, u.Path, path) {
-				named[path] = true
-			}
-		}
-	}
-	for _, path := range []string{modules, other} {
-		if !named[path] {
-			t.Errorf("unanswered = %+v, want %s", out.Unanswered, path)
-		}
 	}
 	if n := lineCount(t, log); n != 1 {
-		t.Errorf("git was started %d times, want 1", n)
+		t.Errorf("git was started %d times, want 1 for the two Candidates", n)
 	}
 	if elapsed > 15*time.Second {
 		t.Errorf("the Scan waited %s, want one time limit", elapsed)
+	}
+	tracked := exec.Command("git", "-C", root, "--no-optional-locks", "ls-files")
+	listed, err := tracked.Output()
+	if err != nil {
+		t.Fatalf("git ls-files: %v", err)
+	}
+	if !bytes.Contains(listed, []byte("node_modules/")) {
+		t.Fatalf("git ls-files printed %q, want the tracked files", listed)
 	}
 
 	if err := os.WriteFile(log, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	table := b.runWithin(t, 20*time.Second, top, env, "scan", "--no-shared-caches", app)
+	table := b.runWithin(t, 20*time.Second, dir, env, "scan", "--no-shared-caches", root)
 	if table.status != 1 || table.stderr != "" {
 		t.Fatalf("sweep scan: exit status %d, stderr %q, want 1\n%s", table.status, table.stderr, table.stdout)
+	}
+	if !strings.Contains(table.stdout, "No Candidates.\n") {
+		t.Errorf("the table is\n%s\nwant No Candidates.", table.stdout)
 	}
 	if !strings.Contains(table.stdout, "Git could not answer, so a path it might track is not a Candidate\n") {
 		t.Errorf("the table is\n%s\nwant the git section", table.stdout)
 	}
-	for _, path := range []string{modules, other} {
+	for _, path := range paths {
 		if !strings.Contains(table.stdout, "\n  "+path+"\n") {
 			t.Errorf("the table does not name %s\n%s", path, table.stdout)
 		}
@@ -90,48 +92,118 @@ func TestAScanEndsWhenGitNeverAnswers(t *testing.T) {
 }
 
 func TestCleanSkipsWhenGitNeverAnswers(t *testing.T) {
-	b := build(t)
-	top := t.TempDir()
-	app := filepath.Join(top, "app")
-	modules := filepath.Join(app, "node_modules")
-	if err := os.MkdirAll(modules, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(app, "package.json"), "{}\n")
-	writeFile(t, filepath.Join(modules, "a.js"), "x\n")
-	command(t, "git", "-C", app, "init", "-q", "-b", "main")
+	b, dir, root, paths := trackedPair(t)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
-	dry := b.run(t, top, "clean", "--dry-run", "--plan", planPath, "--all", "--no-shared-caches", app)
+	dry := b.run(t, dir, "clean", "--dry-run", "--plan", planPath, "--all", "--no-shared-caches", root)
 	if dry.status != 0 || dry.stderr != "" {
 		t.Fatalf("dry run exit %d, stderr %q\n%s", dry.status, dry.stderr, dry.stdout)
 	}
-	if !planHolds(t, decodePlan(t, planPath), modules) {
-		t.Fatalf("the Plan does not hold %s\n%s", modules, dry.stdout)
+	planned := decodePlan(t, planPath)
+	if len(planned.Candidates) != len(paths) {
+		t.Fatalf("Plan paths = %v, want %v", planPaths(t, planned), paths)
 	}
+	for _, path := range paths {
+		if !planHolds(t, planned, path) {
+			t.Errorf("the Plan does not hold %s", path)
+		}
+	}
+	before := map[string][]byte{}
+	kept := map[string]string{}
+	for _, path := range paths {
+		// The bytes are whatever the Fixture wrote, read before the Clean.
+		file := firstFile(t, path)
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept[path] = file
+		before[path] = body
+	}
+	snap := listing(t, dir)
 
 	binDir, log, pids := stallGit(t)
 	env := append(without(b.commandEnv(t), "PATH", "Path", "path"), "PATH="+binDir, "SWEEP_GIT_LOG="+log, "SWEEP_GIT_PID="+pids)
 	started := time.Now()
-	got := b.runWithin(t, 20*time.Second, top, env, "clean", "--delete", "--plan", planPath)
+	got := b.runWithin(t, 20*time.Second, dir, env, "clean", "--delete", "--plan", planPath)
 	if got.status != 1 || got.stderr != "" {
 		t.Fatalf("exit %d, stderr %q, want 1\n%s", got.status, got.stderr, got.stdout)
-	}
-	if !strings.Contains(got.stdout, "Git rule") || !strings.Contains(got.stdout, modules) {
-		t.Errorf("stdout is\n%s\nwant a Skip of %s under the Git rule", got.stdout, modules)
 	}
 	if strings.Contains(got.stdout, "Fingerprint rule") {
 		t.Errorf("stdout is\n%s\nwant the Git rule", got.stdout)
 	}
-	body, err := os.ReadFile(filepath.Join(modules, "a.js"))
-	if err != nil || string(body) != "x\n" {
-		t.Errorf("the Candidate is %q, %v", body, err)
+	for _, path := range paths {
+		if !strings.Contains(got.stdout, "Git rule") || !strings.Contains(got.stdout, path) {
+			t.Errorf("stdout is\n%s\nwant a Skip of %s under the Git rule", got.stdout, path)
+		}
+		body, err := os.ReadFile(kept[path])
+		if err != nil || !bytes.Equal(body, before[path]) {
+			t.Errorf("%s is %q, %v, want the bytes from before the Clean", kept[path], body, err)
+		}
 	}
 	if n := lineCount(t, log); n != 1 {
-		t.Errorf("git was started %d times, want 1", n)
+		t.Errorf("git was started %d times, want 1 for the two Candidates", n)
 	}
 	if elapsed := time.Since(started); elapsed > 15*time.Second {
 		t.Errorf("the Clean waited %s, want one time limit", elapsed)
 	}
+	for _, d := range differences(snap, listing(t, dir)) {
+		t.Errorf("the Fixture changed: %s", d)
+	}
+}
+
+// trackedPair is the Fixture and the two Candidates in its one repository,
+// projects/tracked-app.
+func trackedPair(t *testing.T) (binaries, string, string, []string) {
+	t.Helper()
+	b := build(t)
+	dir, key := b.buildFixture(t)
+	b.config = filepath.Join(dir, "config")
+	b.home = filepath.Join(dir, "home")
+	if err := os.MkdirAll(b.config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	var paths []string
+	for _, c := range key.Candidates {
+		if strings.HasPrefix(c.Path, "projects/tracked-app/") {
+			paths = append(paths, at(c.Path))
+		}
+	}
+	if len(paths) != 2 {
+		t.Fatalf("the Answer key has %d Candidates in projects/tracked-app, want 2", len(paths))
+	}
+	return b, dir, at("projects/tracked-app"), paths
+}
+
+func unansweredPath(t *testing.T, out scanJSON, path string) bool {
+	t.Helper()
+	for _, u := range out.Unanswered {
+		if sameDir(t, u.Path, path) && u.Error == "git could not answer" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstFile is one file the Fixture wrote inside path. The Clean must leave
+// those bytes in place. Sweep's report is not the source of the bytes.
+func firstFile(t *testing.T, root string) string {
+	t.Helper()
+	var found string
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if found != "" || d.IsDir() {
+			return nil
+		}
+		found = p
+		return filepath.SkipAll
+	})
+	if err != nil || found == "" {
+		t.Fatalf("no file inside %s: %v", root, err)
+	}
+	return found
 }
 
 func (b binaries) runWithin(t *testing.T, limit time.Duration, dir string, env []string, args ...string) ran {
@@ -198,13 +270,6 @@ func lineCount(t *testing.T, path string) int {
 		t.Fatal(err)
 	}
 	return bytes.Count(data, []byte("\n"))
-}
-
-func writeFile(t *testing.T, path, text string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func killStall(path string) {
