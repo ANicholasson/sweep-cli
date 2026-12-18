@@ -48,7 +48,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "       "+cleanDryUsage)
 		_, _ = fmt.Fprintln(stderr, "       "+cleanActUsage)
 		_, _ = fmt.Fprintln(stderr, "       sweep --version")
-		flags.PrintDefaults()
+		printDefaults(flags, stderr)
 	}
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
@@ -76,6 +76,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func scanCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("sweep scan", flag.ContinueOnError)
 	flags.SetOutput(safeWriter{stderr})
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "Usage of sweep scan:")
+		printDefaults(flags, stderr)
+	}
 	asJSON := flags.Bool("json", false, "print the Scan as JSON")
 	noShared := flags.Bool("no-shared-caches", false, "do not add Shared cache Roots")
 	given, err := parseInterspersed(flags, args)
@@ -107,7 +111,7 @@ func cleanCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(safeWriter{stderr})
 	flags.Usage = func() {
 		writeCleanUsage(stderr)
-		flags.PrintDefaults()
+		printDefaults(flags, stderr)
 	}
 	dry := flags.Bool("dry-run", false, "write a Plan and remove nothing")
 	planPath := flags.String("plan", "", "file the Plan is written to, instead of the per-user cache")
@@ -575,18 +579,18 @@ func errorText(err error) []string {
 	return []string{err.Error()}
 }
 
-// safeWriter is where the flag package writes. A newline ends a line it
-// wrote. A tab that pads help into columns stays. A tab in a flag name or
-// a flag value, and every other control character, is written as text.
+// safeWriter is where a flag error is written. A newline ends a line.
+// Every other control character, including a tab, is written as text.
+// Help is not written here: its column tabs are the flag package's own.
 type safeWriter struct{ w io.Writer }
 
 func (s safeWriter) Write(p []byte) (int, error) {
 	var b strings.Builder
 	start := 0
 	for i := 0; i < len(p); i++ {
-		if p[i] == '\n' || layoutTab(p, i) {
+		if p[i] == '\n' {
 			b.WriteString(visible.Text(string(p[start:i])))
-			b.WriteByte(p[i])
+			b.WriteByte('\n')
 			start = i + 1
 		}
 	}
@@ -597,20 +601,13 @@ func (s safeWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// layoutTab reports whether the tab at i is padding the flag package writes
-// before help text: four spaces after a newline, or the tab after a
-// one-letter flag.
-func layoutTab(p []byte, i int) bool {
-	if p[i] != '\t' {
-		return false
-	}
-	if i >= 5 && p[i-5] == '\n' && p[i-4] == ' ' && p[i-3] == ' ' && p[i-2] == ' ' && p[i-1] == ' ' {
-		return true
-	}
-	if i >= 4 && (i == 4 || p[i-5] == '\n') && p[i-4] == ' ' && p[i-3] == ' ' && p[i-2] == '-' && p[i-1] != '-' {
-		return true
-	}
-	return false
+// printDefaults writes the flag list to stderr itself, so the tabs that
+// pad help stay tabs. A flag error has already been written through
+// safeWriter, which escapes every tab in it.
+func printDefaults(flags *flag.FlagSet, stderr io.Writer) {
+	flags.SetOutput(stderr)
+	flags.PrintDefaults()
+	flags.SetOutput(safeWriter{stderr})
 }
 
 const (

@@ -149,4 +149,22 @@ func TestAFlagValueDoesNotSendATab(t *testing.T) {
 	if !strings.Contains(line, `\t`) {
 		t.Fatalf("stderr = %q, want the tab in the flag name shown as text", unknown.stderr)
 	}
+
+	shaped := b.run(t, root, "clean", "--dry-run", "--stale-days", "1\n    \t2")
+	if shaped.status != 2 || shaped.stdout != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", shaped.status, shaped.stdout, shaped.stderr)
+	}
+	errorPart, help, found := strings.Cut(shaped.stderr, "usage:")
+	if !found {
+		t.Fatalf("stderr = %q, want the clean usage after the error", shaped.stderr)
+	}
+	if strings.Contains(errorPart, "\t") {
+		t.Fatalf("a help-shaped tab in --stale-days reached the error: %q", shaped.stderr)
+	}
+	if !strings.Contains(errorPart, `\t`) {
+		t.Fatalf("stderr = %q, want that tab shown as text", shaped.stderr)
+	}
+	if !bytes.Contains([]byte(help), []byte("\twrite a Plan")) {
+		t.Fatalf("help lost its layout tab: %q", shaped.stderr)
+	}
 }
