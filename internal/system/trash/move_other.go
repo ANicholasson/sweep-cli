@@ -32,3 +32,5 @@ func (Mover) MoveBack(string, string, string) error { return ErrUnavailable }
 func (Mover) MoveAs(string, string, string) error { return ErrUnavailable }
 
 func (Mover) Release(string, string, scan.FileID) error { return ErrUnavailable }
+
+func (Mover) Where() string { return "" }

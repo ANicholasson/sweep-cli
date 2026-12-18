@@ -19,9 +19,7 @@ func TestTheScreenReviewsAndCleansTheSamePlan(t *testing.T) {
 	dir, key := b.buildFixture(t)
 	b.home = filepath.Join(dir, "home")
 	b.cache = t.TempDir()
-	if runtime.GOOS != "darwin" {
-		b.data = filepath.Join(dir, "trash-home")
-	}
+	b.data = filepath.Join(dir, "trash-home")
 	env := b.commandEnv(t)
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
 	stale, recent := splitByAge(t, key, at)
@@ -124,15 +122,11 @@ func TestTheScreenReviewsAndCleansTheSamePlan(t *testing.T) {
 		t.Fatalf("the screen Plan is\n%s\nthe command line Plan is\n%s", got, cli)
 	}
 
-	trashAt := b.data
-	if runtime.GOOS == "darwin" {
-		trashAt = b.home
-	}
 	for _, c := range planned.Candidates {
 		if _, err := os.Lstat(c.Path); !os.IsNotExist(err) {
 			t.Errorf("%s is still in place: %v", c.Path, err)
 		}
-		trashedCopy(t, trashAt, c.Path)
+		trashedCopy(t, b.data, c.Path)
 	}
 	for _, trap := range key.Traps {
 		if _, err := os.Lstat(at(trap.Path)); err != nil {

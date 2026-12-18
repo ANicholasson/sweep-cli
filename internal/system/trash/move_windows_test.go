@@ -20,6 +20,21 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
+func TestOpenIgnoresXDGDataHome(t *testing.T) {
+	t.Setenv("SWEEP_TRASH", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	mover, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mover.dir != "" {
+		t.Fatal("XDG_DATA_HOME chose a directory")
+	}
+	if mover.Where() != "the Recycle Bin" {
+		t.Fatalf("where = %q, want the Recycle Bin", mover.Where())
+	}
+}
+
 func TestTheWindowsTrashPassesTheContract(t *testing.T) {
 	sweeptest.TrashContract(t, func(t *testing.T, tree sweeptest.Tree) (clean.Trash, sweeptest.TrashView, string) {
 		top := sweeptest.OnDisk(t, tree)
@@ -552,6 +567,7 @@ func TestAPathOnAnotherDriveIsTrashedOrLeftInPlace(t *testing.T) {
 
 func bin(t *testing.T) Mover {
 	t.Helper()
+	t.Setenv("SWEEP_TRASH", "")
 	mover, err := Open()
 	if err != nil {
 		t.Fatal(err)
@@ -564,6 +580,7 @@ func bin(t *testing.T) Mover {
 
 func putBack(t *testing.T, root, path string) {
 	t.Helper()
+	t.Setenv("SWEEP_TRASH", "")
 	t.Cleanup(func() {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			return

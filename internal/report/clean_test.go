@@ -23,7 +23,7 @@ func TestCleanReportsMovedSkippedAndFailed(t *testing.T) {
 			Item: clean.Item{Path: "/work/stuck", Size: 1024},
 			Err:  errors.New("the trash refused it"),
 		}},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestCleanReportsWhatWasDeletedAndReclaimed(t *testing.T) {
 			Item: clean.Item{Path: "/work/stuck", Size: 1024},
 			Err:  errors.New("the directory could not be removed"),
 		}},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestCleanSaysWhenNothingMoved(t *testing.T) {
 			Item: clean.Item{Path: "/work/kept", Size: domain.Size(1)},
 			Rule: clean.Root,
 		}},
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +106,41 @@ func TestCleanSaysWhenNothingMoved(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(got), "reclaimed") {
 		t.Errorf("trashed space is called reclaimed:\n%s", got)
+	}
+}
+
+func TestCleanNamesWhereTheCandidatesWent(t *testing.T) {
+	var out bytes.Buffer
+	err := report.Clean(&out, clean.Result{
+		Trashed: []clean.Item{{Path: "/work/old", Size: 2048}},
+	}, "/work/trash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "The Candidates went to /work/trash.\n") {
+		t.Errorf("report is\n%s\nwant the trash directory", out.String())
+	}
+
+	out.Reset()
+	err = report.Clean(&out, clean.Result{
+		How:     clean.ToDelete,
+		Deleted: []clean.Item{{Path: "/work/old", Size: 2048}},
+	}, "/work/trash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "went to") {
+		t.Errorf("a Delete names a trash:\n%s", out.String())
+	}
+
+	out.Reset()
+	err = report.Clean(&out, clean.Result{
+		Trashed: []clean.Item{{Path: "/work/old", Size: 2048}},
+	}, "the Recycle Bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "The Candidates went to the Recycle Bin.\n") {
+		t.Errorf("report is\n%s\nwant the Recycle Bin", out.String())
 	}
 }

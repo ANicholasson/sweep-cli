@@ -712,7 +712,7 @@ func TestTheOutcomeKeepsTheRuleTheSizeAndThePathEnd(t *testing.T) {
 			Item: clean.Item{Path: failPath, Size: 2048},
 			Err:  errors.New("the trash refused it"),
 		}},
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})
@@ -739,7 +739,7 @@ func TestAMultibyteFailedPathStaysWhole(t *testing.T) {
 			Item: clean.Item{Path: failPath, Size: 2048},
 			Err:  errors.New("the trash refused it"),
 		}},
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	screen := tui.New(scan.Result{DockerData: domain.Reported(0)})

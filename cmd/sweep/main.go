@@ -261,6 +261,7 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 		return misused
 	}
 	var bin clean.Trash
+	where := ""
 	if how == clean.ToDelete {
 		if _, err := fmt.Fprintln(stdout, "The removal is permanent."); err != nil {
 			say(stderr, err)
@@ -277,9 +278,10 @@ func actOnPlan(planPath string, how clean.Removal, stdout, stderr io.Writer) int
 			return incomplete
 		}
 		bin = mover
+		where = mover.Where()
 	}
 	result := clean.Run(files.Disk{}, readGit(), bin, parsed, how)
-	if err := report.Clean(stdout, result); err != nil {
+	if err := report.Clean(stdout, result, where); err != nil {
 		say(stderr, err)
 		return incomplete
 	}

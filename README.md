@@ -220,11 +220,13 @@ inside it. Every other Candidate is moved to the trash. On Linux that is
 `$XDG_DATA_HOME/Trash`, or `~/.local/share/Trash` when `XDG_DATA_HOME` is
 unset. On macOS a Candidate on the same volume as the home directory goes
 to `~/.Trash`, and one on another volume goes to that volume's
-`.Trashes/<user id>`. On Windows it is the Recycle Bin. A set
-`XDG_DATA_HOME` names a trash directory instead, on Windows as on Linux,
-so a run can keep the machine's own trash untouched. A Candidate the trash
-cannot take is reported as a failure and left in place. sweep does not
-delete it, and the rest of the Plan continues.
+`.Trashes/<user id>`. On Windows it is the Recycle Bin, and
+`XDG_DATA_HOME` has no effect on that. `SWEEP_TRASH`, when set, names one
+trash directory on Linux, macOS and Windows. It is for tests, so a run
+can keep the machine's own trash untouched. A Clean that uses it says
+that directory. On Windows a Clean that does not use it says the Recycle
+Bin. A Candidate the trash cannot take is reported as a failure and left
+in place. sweep does not delete it, and the rest of the Plan continues.
 The summary lists what was moved to the trash, what was skipped and what
 failed. Space that was moved is not called reclaimed.
 
