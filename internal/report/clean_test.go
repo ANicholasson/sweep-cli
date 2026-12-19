@@ -50,6 +50,33 @@ func TestCleanReportsMovedSkippedAndFailed(t *testing.T) {
 	}
 }
 
+func TestCleanReportsALeftoverPutBackAndWhatWasNotReached(t *testing.T) {
+	var out bytes.Buffer
+	err := report.Clean(&out, clean.Result{
+		Restored:   []domain.Leftover{{Path: "/work/app/node_modules", Aside: "/work/app/.node_modules.aside.1"}},
+		Left:       []domain.Leftover{{Path: "/work/taken", Aside: "/work/.taken.aside.1"}},
+		NotReached: []clean.Item{{Path: "/work/other/node_modules", Size: 100}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"Put back\n",
+		"/work/app/node_modules",
+		"/work/app/.node_modules.aside.1",
+		"Leftover\n",
+		"/work/taken",
+		"/work/.taken.aside.1",
+		"Not reached\n",
+		"/work/other/node_modules",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("report is\n%s\nwant it to contain %q", got, want)
+		}
+	}
+}
+
 func TestCleanReportsWhatWasDeletedAndReclaimed(t *testing.T) {
 	var out bytes.Buffer
 	err := report.Clean(&out, clean.Result{

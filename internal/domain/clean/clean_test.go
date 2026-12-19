@@ -30,7 +30,7 @@ func TestAChangeToTheMovedTreeIsMovedBack(t *testing.T) {
 				saw = true
 			}}
 
-			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how)
+			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how, nil)
 
 			if !saw {
 				t.Fatal("the change never landed")
@@ -70,7 +70,7 @@ func TestAChangeToTheOriginalPathIsNotTheMovedTree(t *testing.T) {
 				files.PlantFile(path)
 			}}
 
-			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how)
+			got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), how, nil)
 
 			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
 				t.Fatalf("failed %+v skipped %+v", got.Failed, got.Skipped)
@@ -111,7 +111,7 @@ func TestMoveBackDoesNotReplaceAPathTakenAfterTheRename(t *testing.T) {
 		files.PlantFile(path)
 	}}
 
-	got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), clean.ToDelete)
+	got := clean.Run(files, sweeptest.Git{}, wrapped, one(built, app), clean.ToDelete, nil)
 
 	if len(got.Deleted) != 0 || len(got.Skipped) != 0 || len(got.Failed) != 1 {
 		t.Fatalf("deleted %+v skipped %+v failed %+v", got.Deleted, got.Skipped, got.Failed)
@@ -185,7 +185,7 @@ func TestACandidateThatIsItsRootStaysInside(t *testing.T) {
 			files, root, built := rootCandidate(t)
 			bin := sweeptest.NewTrash(files)
 
-			got := clean.Run(files, sweeptest.Git{}, bin, built, how)
+			got := clean.Run(files, sweeptest.Git{}, bin, built, how, nil)
 
 			if len(got.Failed) != 0 || len(got.Skipped) != 0 {
 				t.Fatalf("failed %+v skipped %+v", got.Failed, got.Skipped)
@@ -221,7 +221,7 @@ func TestACandidateThatIsItsRootStaysInside(t *testing.T) {
 func TestARootCandidateStaysInsideWhenTheRemovalFails(t *testing.T) {
 	files, root, built := rootCandidate(t)
 	bin := sweeptest.NewTrash(files)
-	got := clean.Run(files, sweeptest.Git{}, failRemoval{Trash: bin}, built, clean.ToTrash)
+	got := clean.Run(files, sweeptest.Git{}, failRemoval{Trash: bin}, built, clean.ToTrash, nil)
 	if len(got.Failed) != 1 || len(got.Trashed) != 0 {
 		t.Fatalf("failed %+v trashed %+v", got.Failed, got.Trashed)
 	}
@@ -287,6 +287,168 @@ func pick(t *testing.T, built plan.Plan, suffix string) plan.Picked {
 	}
 	t.Fatalf("no Candidate ending in %s in %+v", suffix, built.Picked)
 	return plan.Picked{}
+}
+
+func TestALeftoverIsPutBackBeforeAnythingElse(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"app/package.json":                   sweeptest.File{Bytes: 10},
+		"app/.node_modules.aside.1/keep.txt": sweeptest.File{Bytes: 10},
+		"other/package.json":                 sweeptest.File{Bytes: 10},
+		"other/node_modules/a.js":            sweeptest.File{Bytes: 10},
+	})
+	bin := sweeptest.NewTrash(files)
+	path := sweeptest.Top + "/app/node_modules"
+	aside := sweeptest.Top + "/app/.node_modules.aside.1"
+	bin.Leave(path, aside)
+	other := sweeptest.Top + "/other/node_modules"
+	fp, err := plan.FingerprintOf(files, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := plan.Plan{
+		Roots: []domain.Root{sweeptest.Top},
+		Picked: []plan.Picked{
+			{Path: path},
+			{Path: other, Fingerprint: fp},
+		},
+	}
+
+	got := clean.Run(files, sweeptest.Git{}, bin, built, clean.ToTrash, nil)
+
+	if len(got.Restored) != 1 || got.Restored[0].Path != path || got.Restored[0].Aside != aside {
+		t.Fatalf("restored %+v", got.Restored)
+	}
+	if len(got.Left) != 0 || len(got.Failed) != 0 {
+		t.Fatalf("left %+v failed %+v", got.Left, got.Failed)
+	}
+	if !containsName(namesIn(t, files, path), "keep.txt") {
+		t.Fatal("the leftover is not back at its path")
+	}
+	if _, err := files.List(aside); err == nil {
+		t.Fatal("the aside name is still there")
+	}
+	notes, err := bin.Records(sweeptest.Top)
+	if err != nil || len(notes) != 0 {
+		t.Fatalf("record left: %+v, %v", notes, err)
+	}
+	trashed := map[string]bool{}
+	for _, item := range got.Trashed {
+		trashed[item.Path] = true
+	}
+	if trashed[path] {
+		t.Fatal("the Candidate that was put back was removed in the same run")
+	}
+	if !trashed[other] {
+		t.Fatalf("trashed %+v, want the other Candidate removed", got.Trashed)
+	}
+}
+
+func TestALeftoverStaysWhenThePathIsAlreadyThere(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"app/node_modules/new.txt":           sweeptest.File{Bytes: 10},
+		"app/.node_modules.aside.1/keep.txt": sweeptest.File{Bytes: 10},
+	})
+	bin := sweeptest.NewTrash(files)
+	path := sweeptest.Top + "/app/node_modules"
+	aside := sweeptest.Top + "/app/.node_modules.aside.1"
+	bin.Leave(path, aside)
+	built := plan.Plan{Roots: []domain.Root{sweeptest.Top}, Picked: []plan.Picked{{Path: path}}}
+
+	got := clean.Run(files, sweeptest.Git{}, bin, built, clean.ToDelete, nil)
+
+	if len(got.Left) != 1 || got.Left[0].Path != path || got.Left[0].Aside != aside {
+		t.Fatalf("left %+v", got.Left)
+	}
+	if len(got.Restored) != 0 || len(got.Deleted) != 0 {
+		t.Fatalf("restored %+v deleted %+v", got.Restored, got.Deleted)
+	}
+	if !containsName(namesIn(t, files, path), "new.txt") {
+		t.Fatal("the path that was already there was replaced")
+	}
+	if !containsName(namesIn(t, files, aside), "keep.txt") {
+		t.Fatal("the aside tree was moved")
+	}
+	notes, err := bin.Records(sweeptest.Top)
+	if err != nil || len(notes) != 1 || notes[0].Aside != aside {
+		t.Fatalf("the record is %+v, %v", notes, err)
+	}
+}
+
+func TestARootLeftoverGetsItsChildrenBack(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"cache/keep.txt":                 sweeptest.File{Bytes: 10},
+		"cache/.cache.aside.1/other.txt": sweeptest.File{Bytes: 12},
+	})
+	bin := sweeptest.NewTrash(files)
+	root := sweeptest.Top + "/cache"
+	aside := root + "/.cache.aside.1"
+	bin.Leave(root, aside)
+	built := plan.Plan{Roots: []domain.Root{domain.Root(root)}, Picked: []plan.Picked{{Path: root}}}
+
+	got := clean.Run(files, sweeptest.Git{}, bin, built, clean.ToTrash, nil)
+
+	if len(got.Restored) != 1 || len(got.Left) != 0 || len(got.Trashed) != 0 {
+		t.Fatalf("restored %+v left %+v trashed %+v", got.Restored, got.Left, got.Trashed)
+	}
+	names := namesIn(t, files, root)
+	if !containsName(names, "keep.txt") || !containsName(names, "other.txt") {
+		t.Fatalf("the Root holds %v", names)
+	}
+	if _, err := files.List(aside); err == nil {
+		t.Fatal("the aside directory is still in the Root")
+	}
+}
+
+func TestARootChildThatIsAlreadyThereStaysInTheAside(t *testing.T) {
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"cache/keep.txt":                 sweeptest.File{Bytes: 10},
+		"cache/.cache.aside.1/keep.txt":  sweeptest.File{Bytes: 99},
+		"cache/.cache.aside.1/other.txt": sweeptest.File{Bytes: 12},
+	})
+	bin := sweeptest.NewTrash(files)
+	root := sweeptest.Top + "/cache"
+	aside := root + "/.cache.aside.1"
+	bin.Leave(root, aside)
+
+	result, err := bin.PutBack(root, domain.Leftover{Path: root, Aside: aside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != clean.PutLeft {
+		t.Fatalf("result %v, want the leftover to stay", result)
+	}
+	if !containsName(namesIn(t, files, root), "other.txt") {
+		t.Fatal("the child that was free did not come back")
+	}
+	if !containsName(namesIn(t, files, aside), "keep.txt") {
+		t.Fatal("the name that was already there was replaced")
+	}
+	space, err := files.Space(root + "/keep.txt")
+	if err != nil || space.Bytes == 0 {
+		t.Fatal(err)
+	}
+}
+
+func TestAnInterruptMovesTheCandidateBackAndNamesTheRest(t *testing.T) {
+	files, built := planned(t)
+	bin := sweeptest.NewTrash(files)
+	armed := false
+	wrapped := afterAside{Trash: bin, run: func(string, string) { armed = true }}
+
+	got := clean.Run(files, sweeptest.Git{}, wrapped, built, clean.ToTrash, func() bool { return armed })
+
+	if len(got.Trashed) != 0 || len(got.Deleted) != 0 || len(got.Failed) != 0 {
+		t.Fatalf("trashed %v deleted %v failed %v", got.Trashed, got.Deleted, got.Failed)
+	}
+	if len(got.Restored) != 1 {
+		t.Fatalf("restored %+v", got.Restored)
+	}
+	if len(got.NotReached) != 1 || got.NotReached[0].Path == got.Restored[0].Path {
+		t.Fatalf("not reached %+v, restored %+v", got.NotReached, got.Restored)
+	}
+	if !containsName(namesIn(t, files, got.Restored[0].Path), "keep.txt") && !containsName(namesIn(t, files, got.Restored[0].Path), "a.js") {
+		t.Fatalf("the Candidate in hand is not back at %s", got.Restored[0].Path)
+	}
 }
 
 func moved(bin *sweeptest.Trash, path string) bool {

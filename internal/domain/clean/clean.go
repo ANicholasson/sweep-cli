@@ -32,6 +32,12 @@ import (
 // still the empty directory id names. A missing path, a Link, a different
 // file, and a directory that holds a name are left alone. Release does not
 // follow a Link, and it does not touch a path outside root.
+//
+// RenameAside writes a Leftover record beside the Candidate, in the
+// directory that holds the aside name, before it renames, so a stop leaves
+// the original path and the aside path. Clear removes that record. Records
+// lists the records under root. PutBack puts a leftover back at its
+// original path, or leaves it when that path is already there.
 type Trash interface {
 	Move(root, path string) error
 	Restore(root, path string) error
@@ -40,7 +46,24 @@ type Trash interface {
 	MoveBack(root, held, path string) error
 	MoveAs(root, held, path string) error
 	Release(root, path string, id scan.FileID) error
+	Records(root string) ([]domain.Leftover, error)
+	PutBack(root string, item domain.Leftover) (PutResult, error)
+	Clear(root, path string) error
 }
+
+// PutResult is what PutBack did with one Leftover.
+type PutResult uint8
+
+const (
+	// PutCleared means the record is gone because the Candidate is already
+	// at its path, in the trash, or deleted.
+	PutCleared PutResult = iota
+	// PutRestored means the Candidate is back at its path and the record is gone.
+	PutRestored
+	// PutLeft means the original path is already there, so it was not
+	// replaced. The record stays.
+	PutLeft
+)
 
 type Removal uint8
 
@@ -98,13 +121,19 @@ type Failure struct {
 }
 
 // Result is what a Clean did. Trashed space was moved to the trash and is
-// not reclaimed. Deleted space is reclaimed.
+// not reclaimed. Deleted space is reclaimed. Restored are leftovers put
+// back at their original path. Left are leftovers that stayed because the
+// original path was already there. NotReached are Candidates a keyboard
+// interrupt kept this Clean from starting.
 type Result struct {
-	How     Removal
-	Trashed []Item
-	Deleted []Item
-	Skipped []Skip
-	Failed  []Failure
+	How        Removal
+	Trashed    []Item
+	Deleted    []Item
+	Skipped    []Skip
+	Failed     []Failure
+	Restored   []domain.Leftover
+	Left       []domain.Leftover
+	NotReached []Item
 }
 
 type reached int
@@ -138,10 +167,52 @@ const (
 // read, moves the Candidate back and is a Skip. A change to the original
 // path after the rename is not a change to the moved tree. A Candidate
 // that is its own Root is renamed to a name inside that Root.
-func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Removal) Result {
+//
+// Leftovers under the Plan's Roots are put back before any of that. A path
+// that was put back in this run is not removed. stop reports a keyboard
+// interrupt. The Candidate in hand is finished or moved back, and every
+// Candidate not started is NotReached. A nil stop never interrupts.
+func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Removal, stop func() bool) Result {
+	if stop == nil {
+		stop = func() bool { return false }
+	}
 	out := Result{How: removal}
-	for _, c := range p.Picked {
+	hold := map[string]bool{}
+	for _, root := range p.Roots {
+		items, err := bin.Records(string(root))
+		if err != nil {
+			out.Failed = append(out.Failed, Failure{Item: Item{Path: string(root)}, Err: err})
+			continue
+		}
+		for _, item := range items {
+			result, putErr := bin.PutBack(string(root), item)
+			if putErr != nil {
+				out.Failed = append(out.Failed, Failure{Item: Item{Path: item.Path}, Err: putErr})
+				out.Left = append(out.Left, item)
+				hold[item.Path] = true
+				continue
+			}
+			switch result {
+			case PutRestored:
+				out.Restored = append(out.Restored, item)
+				hold[item.Path] = true
+			case PutLeft:
+				out.Left = append(out.Left, item)
+				hold[item.Path] = true
+			}
+		}
+	}
+	for i, c := range p.Picked {
 		item := Item{Path: c.Path, Size: c.Fingerprint.Size}
+		if stop() {
+			for _, rest := range p.Picked[i:] {
+				out.NotReached = append(out.NotReached, Item{Path: rest.Path, Size: rest.Fingerprint.Size})
+			}
+			return out
+		}
+		if hold[c.Path] {
+			continue
+		}
 		root, how := reach(files, p.Roots, c.Path)
 		switch how {
 		case reachOutside, reachLink, reachBlocked:
@@ -166,11 +237,24 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 			continue
 		}
 		same, err := plan.MatchTree(files, c.Path, held, before.Bytes, c.Fingerprint)
+		if stop() {
+			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
+				out.Failed = append(out.Failed, Failure{Item: item, Err: backErr})
+			} else {
+				_ = bin.Clear(string(root), c.Path)
+				out.Restored = append(out.Restored, domain.Leftover{Path: c.Path, Aside: held})
+			}
+			for _, rest := range p.Picked[i+1:] {
+				out.NotReached = append(out.NotReached, Item{Path: rest.Path, Size: rest.Fingerprint.Size})
+			}
+			return out
+		}
 		if err != nil || !same {
 			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
 				out.Failed = append(out.Failed, Failure{Item: item, Err: backErr})
 				continue
 			}
+			_ = bin.Clear(string(root), c.Path)
 			out.Skipped = append(out.Skipped, Skip{Item: item, Rule: Fingerprint})
 			continue
 		}
@@ -182,10 +266,13 @@ func Run(files scan.Files, git safety.Git, bin Trash, p plan.Plan, removal Remov
 		if err != nil {
 			if backErr := bin.MoveBack(string(root), held, c.Path); backErr != nil {
 				err = errors.Join(err, backErr)
+			} else {
+				_ = bin.Clear(string(root), c.Path)
 			}
 			out.Failed = append(out.Failed, Failure{Item: item, Err: err})
 			continue
 		}
+		_ = bin.Clear(string(root), c.Path)
 		if space, spaceErr := files.Space(c.Path); spaceErr == nil && space.File == c.Fingerprint.ID {
 			if relErr := bin.Release(string(root), c.Path, c.Fingerprint.ID); relErr != nil {
 				out.Failed = append(out.Failed, Failure{Item: item, Err: relErr})

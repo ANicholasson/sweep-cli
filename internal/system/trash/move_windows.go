@@ -39,10 +39,17 @@ func (m Mover) Move(root, path string) error {
 
 // MoveAs moves the tree at held and records path in the trash info.
 func (m Mover) MoveAs(root, held, path string) error {
+	var err error
 	if m.dir == "" {
-		return recycleMoveAs(root, held, path)
+		err = recycleMoveAs(root, held, path)
+	} else {
+		err = m.dirMoveAs(root, held, path)
 	}
-	return m.dirMoveAs(root, held, path)
+	if err != nil {
+		return err
+	}
+	forgetEither(root, held, path)
+	return nil
 }
 
 // Restore puts the most recent Move of path back. path must be gone from

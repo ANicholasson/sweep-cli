@@ -45,6 +45,9 @@ type Result struct {
 	Configuration string
 	// StaleAfter is the threshold this Scan used.
 	StaleAfter time.Duration
+	// Leftovers are records a Clean left under the Roots. A Scan leaves
+	// this empty. The command fills it. A Scan still changes nothing.
+	Leftovers []domain.Leftover
 }
 
 // Unreadable is a path the Scan could not read, and why.
@@ -515,7 +518,9 @@ func (s *scanner) stamp(candidates []domain.Candidate, kinds []Is, skip map[File
 }
 
 // newest is the newest modification of the regular files at top and beneath
-// it. It never enters or reads a path that is not beneath top. A directory whose file identity is in skip is a Candidate and is not
+// it. It never enters or reads a path that is not beneath top, and it does
+// not enter a Leftover record directory, so that record does not change
+// Last used. A directory whose file identity is in skip is a Candidate and is not
 // entered, whichever path reaches it. A Link is not followed. The bool is
 // true when a directory could not be read, or a file's modification time
 // could not be read, so recent work could be in what was not seen.
@@ -537,6 +542,9 @@ func (s *scanner) newest(top string, skip map[FileID]bool) (time.Time, bool) {
 			}
 			switch e.Is {
 			case Dir:
+				if e.Name == domain.RecordDir {
+					continue
+				}
 				space, err := s.files.Space(e.Path)
 				if err != nil {
 					s.missed(e.Path, err)

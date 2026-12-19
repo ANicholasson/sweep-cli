@@ -70,6 +70,7 @@ func (m Mover) moveRecorded(root, held, record string) error {
 		_ = os.Remove(infoPath)
 		return err
 	}
+	forgetEither(root, held, record)
 	return nil
 }
 

@@ -29,6 +29,9 @@ func Clean(w io.Writer, result clean.Result) error {
 	})
 	writeSkipped(&out, result.Skipped)
 	writeFailed(&out, result.Failed)
+	writeLeftoverMoves(&out, "Put back", result.Restored)
+	writeLeftoverMoves(&out, "Leftover", result.Left)
+	writeNotReached(&out, result.NotReached)
 	fmt.Fprintf(&out, line, amount(items))
 	fmt.Fprintf(&out, "Skipped %s\n", amount(sizesOfSkips(result.Skipped)))
 	fmt.Fprintf(&out, "Failed %s\n", amount(sizesOfFails(result.Failed)))
@@ -61,6 +64,34 @@ func writeSkipped(out *bytes.Buffer, skips []clean.Skip) {
 	_, _ = fmt.Fprintln(columns, "RULE\tSIZE\tPATH")
 	for _, skip := range skips {
 		_, _ = fmt.Fprintf(columns, "%s\t%s\t%s\n", skip.Rule, human(skip.Size), visible.Text(skip.Path))
+	}
+	_ = columns.Flush()
+	out.WriteString("\n")
+}
+
+func writeLeftoverMoves(out *bytes.Buffer, title string, items []domain.Leftover) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%s\n", title)
+	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(columns, "PATH\tASIDE")
+	for _, item := range items {
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", visible.Text(item.Path), visible.Text(item.Aside))
+	}
+	_ = columns.Flush()
+	out.WriteString("\n")
+}
+
+func writeNotReached(out *bytes.Buffer, items []clean.Item) {
+	if len(items) == 0 {
+		return
+	}
+	out.WriteString("Not reached\n")
+	columns := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(columns, "SIZE\tPATH")
+	for _, item := range items {
+		_, _ = fmt.Fprintf(columns, "%s\t%s\n", human(item.Size), visible.Text(item.Path))
 	}
 	_ = columns.Flush()
 	out.WriteString("\n")

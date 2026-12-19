@@ -179,6 +179,17 @@ func TestAnEmptyScanStillShowsDockerDataAndTheKeys(t *testing.T) {
 	}
 }
 
+func TestALeftoverIsNamed(t *testing.T) {
+	screen := tui.New(scan.Result{
+		DockerData: domain.Reported(0),
+		Leftovers:  []domain.Leftover{{Path: "/app/node_modules", Aside: "/app/.node_modules.aside.1"}},
+	})
+	text := screen.Text()
+	if !strings.Contains(text, "Leftover, from a Clean that did not finish\n  /app/node_modules\n  aside /app/.node_modules.aside.1\n") {
+		t.Fatalf("the leftover is missing:\n%s", text)
+	}
+}
+
 func TestAPathThatCouldNotBeReadIsNamed(t *testing.T) {
 	screen := tui.New(scan.Result{
 		Candidates: []domain.Candidate{candidate("/app", "/app/node_modules", domain.Dependencies, "It comes back.", 1024, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), true, false)},

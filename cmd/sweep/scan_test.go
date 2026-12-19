@@ -45,6 +45,10 @@ type scanJSON struct {
 		Path  string `json:"path"`
 		Error string `json:"error"`
 	} `json:"unanswered"`
+	Leftovers []struct {
+		Path  string `json:"path"`
+		Aside string `json:"aside"`
+	} `json:"leftovers"`
 	DockerData *struct {
 		Size *int64 `json:"size"`
 		Mark string `json:"mark"`

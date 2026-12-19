@@ -2,7 +2,11 @@
 
 package trash
 
-import "github.com/ANicholasson/sweep-cli/internal/domain/scan"
+import (
+	"github.com/ANicholasson/sweep-cli/internal/domain"
+	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
+	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
+)
 
 // Mover refuses every move. This operating system has no trash adapter yet,
 // so the directory a Linux, macOS or Windows Mover would use is not kept.
@@ -32,3 +36,14 @@ func (Mover) MoveBack(string, string, string) error { return ErrUnavailable }
 func (Mover) MoveAs(string, string, string) error { return ErrUnavailable }
 
 func (Mover) Release(string, string, scan.FileID) error { return ErrUnavailable }
+
+func (Mover) Records(string) ([]domain.Leftover, error) { return nil, nil }
+
+func (Mover) PutBack(string, domain.Leftover) (clean.PutResult, error) {
+	return 0, ErrUnavailable
+}
+
+func (Mover) Clear(string, string) error { return ErrUnavailable }
+
+// Read lists leftover records. This operating system has none.
+func Read([]string) ([]domain.Leftover, error) { return nil, nil }

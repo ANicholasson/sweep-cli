@@ -323,6 +323,32 @@ func TestAPathGitCannotAnswerIsNotACandidate(t *testing.T) {
 	}
 }
 
+func TestALeftoverRecordDoesNotChangeLastUsed(t *testing.T) {
+	old := scanNow.Add(-31 * 24 * time.Hour)
+	fresh := scanNow.Add(-time.Minute)
+	files := sweeptest.NewFiles(sweeptest.Tree{
+		"app/package.json":       sweeptest.File{Bytes: 1, Modified: old},
+		"app/node_modules/a.js":  sweeptest.File{Bytes: 1, Modified: old},
+		"app/.sweep-leftovers/1": sweeptest.File{Bytes: 20, Modified: fresh},
+	})
+
+	got := scan.Scan(files, sweeptest.Git{}, sweeptest.Docker{}, []domain.Root{sweeptest.Top}, []domain.Ecosystem{web}, scanNow, defaultSettings)
+
+	var found bool
+	for _, c := range got.Candidates {
+		if c.Path != sweeptest.Top+"/app/node_modules" {
+			continue
+		}
+		found = true
+		if !c.LastUsed.Equal(old) || !c.Stale {
+			t.Fatalf("Last used %s, Stale %v, want %s and stale", c.LastUsed, c.Stale, old)
+		}
+	}
+	if !found {
+		t.Fatal("the Candidate was not listed")
+	}
+}
+
 func TestLastUsedIgnoresCandidatesAndStaleIsOlderThanThirtyDays(t *testing.T) {
 	old := scanNow.Add(-31 * 24 * time.Hour)
 	fresh := scanNow.Add(-29 * 24 * time.Hour)

@@ -10,7 +10,7 @@ Re-run `go run ./tools/fingerprint` when the clean feature changes. It exits 0. 
 
 ## Rename-aside model
 
-Rename the Candidate aside inside its Root. Re-check that moved tree. Then remove it or move it back. A change to the original path after the rename is not a change to the moved tree.
+Rename the Candidate aside inside its Root. Re-check that moved tree. Then remove it or move it back. A change to the original path after the rename is not a change to the moved tree. Before the rename, the original path and the aside path are recorded. A stop after any step leaves the Candidate at its path, in the trash, deleted on request, or recorded as a leftover.
 
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 
@@ -25,6 +25,7 @@ A Candidate that changed since the Plan is never removed.
 Rename the Candidate aside inside its Root, re-check that moved tree, then remove it or move it back.
 Trash and Delete can each take a moved tree that still matches the Plan.
 A changed Candidate is moved back.
+A stop after any step leaves the Candidate at its path, in the trash, deleted on request, or recorded as a leftover.
 A handle already open inside the Candidate can still change the moved tree after the re-check. That is left open.
 ```
 
