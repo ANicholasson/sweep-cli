@@ -738,7 +738,7 @@ func scanTree(given []string, shared bool, staleAfter *time.Duration) (scan.Resu
 }
 
 func readGit() git.Local {
-	return git.Local{Drop: trash.Drop}
+	return git.Local{}
 }
 
 func configuration() (domain.Configuration, error) {
