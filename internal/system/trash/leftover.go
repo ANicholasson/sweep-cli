@@ -108,13 +108,13 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 				putBack = true
 			}
 			if putBack {
-				if err := dropRecord(rootAbs, dir, path); err != nil {
+				if err := dropFound(rootAbs, dir, path); err != nil {
 					return 0, err
 				}
 				return clean.PutRestored, nil
 			}
 		}
-		if err := dropRecord(rootAbs, dir, path); err != nil {
+		if err := dropFound(rootAbs, dir, path); err != nil {
 			return 0, err
 		}
 		return clean.PutCleared, nil
@@ -126,7 +126,7 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 		if stayed {
 			return clean.PutLeft, nil
 		}
-		if err := dropRecord(rootAbs, dir, path); err != nil {
+		if err := dropFound(rootAbs, dir, path); err != nil {
 			return 0, err
 		}
 		return clean.PutRestored, nil
@@ -139,10 +139,20 @@ func (Mover) PutBack(root string, item domain.Leftover) (clean.PutResult, error)
 		}
 		return 0, err
 	}
-	if err := dropRecord(rootAbs, dir, path); err != nil {
+	if err := dropFound(rootAbs, dir, path); err != nil {
 		return 0, err
 	}
 	return clean.PutRestored, nil
+}
+
+// dropFound removes the record from the directory it was found in and from
+// the directory beside the Candidate. A parent restore can move the record
+// between those two before this Candidate is put back.
+func dropFound(root, dir, path string) error {
+	if err := dropRecord(root, dir, path); err != nil {
+		return err
+	}
+	return clearRecord(root, path)
 }
 
 // note writes a durable record of path and aside in the directory that holds

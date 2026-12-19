@@ -427,6 +427,61 @@ func TestARecordNestedUnderAnAsideNameIsFound(t *testing.T) {
 	}
 }
 
+func TestANestedRecordIsGoneAfterTheParentReturns(t *testing.T) {
+	root := t.TempDir()
+	vendor := filepath.Join(root, "vendor")
+	modules := filepath.Join(vendor, "app", "node_modules")
+	if err := os.MkdirAll(modules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modules, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Mover{}).RenameAside(root, modules); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Mover{}).RenameAside(root, vendor); err != nil {
+		t.Fatal(err)
+	}
+	left, err := Read([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent, nested domain.Leftover
+	for _, item := range left {
+		switch item.Path {
+		case vendor:
+			parent = item
+		case modules:
+			nested = item
+		}
+	}
+	if parent.Path == "" || nested.Path == "" {
+		t.Fatalf("records %+v", left)
+	}
+	result, err := (Mover{}).PutBack(root, parent)
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("parent result %v, %v", result, err)
+	}
+	result, err = (Mover{}).PutBack(root, nested)
+	if err != nil || result != clean.PutRestored {
+		t.Fatalf("nested result %v, %v", result, err)
+	}
+	got, err := os.ReadFile(filepath.Join(modules, "keep.txt"))
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the nested tree is %q, %v", got, err)
+	}
+	again, err := Read([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range again {
+		if item.Path == modules {
+			t.Fatalf("the record stayed after the Candidate was back: %+v", again)
+		}
+	}
+}
+
 func TestARecordUnderAnAsideNamedParentIsFound(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, ".cache.aside.1")
