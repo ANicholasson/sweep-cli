@@ -217,8 +217,8 @@ func TestALongPathMovesIntoAPrivateTrash(t *testing.T) {
 }
 
 func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
 	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
 	src := filepath.Join(dir, "keep.txt")
 	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -239,26 +239,18 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	if before&syscall.FILE_ATTRIBUTE_READONLY == 0 || before&notIndexed == 0 || before&temporary == 0 || before&syscall.FILE_ATTRIBUTE_HIDDEN != 0 {
 		t.Fatalf("attributes = %#x, want read-only, not-content-indexed, temporary, and visible", before)
 	}
-	putBack(t, dir, src)
-	abs, err := filepath.Abs(src)
-	if err != nil {
+	mover := In(home)
+	if err := mover.Move(dir, src); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, src); err != nil {
-		t.Fatal(err)
-	}
-	home, err := recycleBin(abs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	held, err := fileAttributes(filepath.Join(home, "$R"+recycledSuffix(t, home, abs)))
+	held, err := fileAttributes(onlyFile(t, filepath.Join(home, "files")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if held&syscall.FILE_ATTRIBUTE_READONLY == 0 || held == syscall.FILE_ATTRIBUTE_HIDDEN {
-		t.Errorf("attributes in the Recycle Bin = %#x, want the original %#x", held, before)
+		t.Errorf("attributes in the trash = %#x, want the original %#x", held, before)
 	}
-	if err := bin(t).Restore(dir, src); err != nil {
+	if err := mover.Restore(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	after, err := fileAttributes(src)
@@ -274,38 +266,35 @@ func TestRestorePutsTheOriginalAttributesBack(t *testing.T) {
 	}
 }
 
-func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+func TestATrashedFileRestoresAsTheSameFile(t *testing.T) {
 	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
 	src := filepath.Join(dir, "keep.txt")
 	beforeBytes := []byte("keep\n")
 	if err := os.WriteFile(src, beforeBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, src)
 	before := mustID(t, src)
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, src); err != nil {
+	mover := In(home)
+	if err := mover.Move(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(src); !os.IsNotExist(err) {
 		t.Fatalf("the file is still at %s: %v", src, err)
 	}
-	landed, info := recycleRecord(t, abs)
+	landed := onlyFile(t, filepath.Join(home, "files"))
 	if mustID(t, landed) != before {
-		t.Errorf("the Recycle Bin holds a different file")
+		t.Errorf("the trash holds a different file")
 	}
-	gotPath, gotSize := decodeRecycleRecord(t, info, abs)
-	if gotPath != abs {
-		t.Fatalf("recycle info path = %q, want %s", gotPath, abs)
+	text := onlyInfo(t, home)
+	if !strings.Contains(text, "Path="+escape(abs)+"\n") {
+		t.Fatalf("trash info is %q, want the original path", text)
 	}
-	if gotSize != uint64(len(beforeBytes)) {
-		t.Errorf("recorded size %d, want %d", gotSize, len(beforeBytes))
-	}
-	if err := bin(t).Restore(dir, src); err != nil {
+	if err := mover.Restore(dir, src); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(src)
@@ -316,13 +305,14 @@ func TestATrashedFileAppearsInTheRecycleBin(t *testing.T) {
 		t.Errorf("restore changed the file identity")
 	}
 	if _, err := os.Lstat(landed); !os.IsNotExist(err) {
-		t.Errorf("the Recycle Bin still holds the file: %v", err)
+		t.Errorf("the trash still holds the file: %v", err)
 	}
 }
 
-func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+func TestTwoFilesOfOneNameBothRestore(t *testing.T) {
 	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
+	mover := In(home)
 	a := filepath.Join(dir, "a", "note.txt")
 	b := filepath.Join(dir, "b", "note.txt")
 	if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
@@ -337,19 +327,17 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	if err := os.WriteFile(b, []byte("b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, a)
-	putBack(t, dir, b)
 	aID, bID := mustID(t, a), mustID(t, b)
-	if err := bin(t).Move(dir, a); err != nil {
+	if err := mover.Move(dir, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Move(dir, b); err != nil {
+	if err := mover.Move(dir, b); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Restore(dir, a); err != nil {
+	if err := mover.Restore(dir, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := bin(t).Restore(dir, b); err != nil {
+	if err := mover.Restore(dir, b); err != nil {
 		t.Fatal(err)
 	}
 	gotA, err := os.ReadFile(a)
@@ -362,9 +350,10 @@ func TestTwoFilesOfOneNameBothRestoreFromTheRecycleBin(t *testing.T) {
 	}
 }
 
-func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+func TestATrashedDirectoryRestores(t *testing.T) {
 	dir := t.TempDir()
+	home := filepath.Join(dir, "Trash")
+	mover := In(home)
 	folder := filepath.Join(dir, "dir")
 	child := filepath.Join(folder, "child.txt")
 	if err := os.Mkdir(folder, 0o755); err != nil {
@@ -373,16 +362,15 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	if err := os.WriteFile(child, []byte("child\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, dir, folder)
 	before := mustID(t, folder)
 	childBefore := mustID(t, child)
-	if err := bin(t).Move(dir, folder); err != nil {
+	if err := mover.Move(dir, folder); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(folder); !os.IsNotExist(err) {
 		t.Fatalf("the directory is still in place: %v", err)
 	}
-	if err := bin(t).Restore(dir, folder); err != nil {
+	if err := mover.Restore(dir, folder); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(child)
@@ -394,244 +382,33 @@ func TestATrashedDirectoryAppearsInTheRecycleBin(t *testing.T) {
 	}
 }
 
-func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+// TestTheRecycleRecordKeepsThePathAndTheSize writes the record the Recycle
+// Bin stores and reads those bytes back. The file is in a directory from
+// the testing package. Nothing is written to the machine's Recycle Bin.
+func TestTheRecycleRecordKeepsThePathAndTheSize(t *testing.T) {
 	dir := t.TempDir()
-	src := filepath.Join(dir, "keep.txt")
-	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
+	original := filepath.Join(dir, "keep.txt")
+	record := filepath.Join(dir, "record")
+	const size = 6
+	if err := writeInfo(record, original, size); err != nil {
 		t.Fatal(err)
 	}
-	before := mustID(t, src)
-	held := holdExclusive(t, src)
-	defer func() { _ = syscall.CloseHandle(held) }()
-	err := bin(t).Move(dir, src)
-	if err == nil {
-		t.Fatal("Move of a file that cannot be renamed returned no error")
-	}
-	got, err := os.ReadFile(src)
-	if err != nil || string(got) != "keep\n" {
-		t.Fatalf("the file is %q, %v, want it left in place", got, err)
-	}
-	if mustID(t, src) != before {
-		t.Errorf("the file was replaced")
-	}
-}
-
-func TestALongPathIsTrashedOrLeftInPlace(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	dir := t.TempDir()
-	cur := dir
-	for len(cur) < 280 {
-		cur = filepath.Join(cur, "nested-name")
-	}
-	if err := os.MkdirAll(cur, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	src := filepath.Join(cur, "keep.txt")
-	if len(src) <= 260 {
-		t.Fatalf("path length %d, want a path past 260 characters", len(src))
-	}
-	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	putBack(t, dir, src)
-	before := mustID(t, src)
-	err := bin(t).Move(dir, src)
-	if err != nil {
-		got, readErr := os.ReadFile(src)
-		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
-			t.Fatalf("a failed Move of a long path removed it: %v; file %q, %v", err, got, readErr)
-		}
-		return
-	}
-	if _, statErr := os.Lstat(src); !os.IsNotExist(statErr) {
-		t.Fatalf("Move reported success and left the file: %v", statErr)
-	}
-	if err := bin(t).Restore(dir, src); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(src)
-	if err != nil || string(got) != "keep\n" || mustID(t, src) != before {
-		t.Fatalf("restored %q, %v", got, err)
-	}
-}
-
-func TestARemovableOrNetworkDriveHasNoRecycleBin(t *testing.T) {
-	for _, kind := range []uintptr{0, 1, driveRemovable, driveRemote, 5, 6} {
-		if driveKeepsRecycleBin(kind) {
-			t.Errorf("drive type %d was treated as having a Recycle Bin", kind)
-		}
-	}
-	if !driveKeepsRecycleBin(driveFixed) {
-		t.Fatal("a fixed drive was refused")
-	}
-}
-
-func TestAVolumeWithNoRecycleBinIsLeftInPlace(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	letter := freeDrive(t)
-	dir := t.TempDir()
-	if out, err := exec.Command("subst", letter+":", dir).CombinedOutput(); err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("subst %s: %v: %s", letter, err, out)
-		}
-		t.Fatalf("subst %s: %v: %s", letter, err, out)
-	}
-	t.Cleanup(func() {
-		_ = exec.Command("subst", letter+":", "/d").Run()
-	})
-	root := letter + `:\`
-	kind, err := driveType(root)
+	data, err := os.ReadFile(record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kind != driveFixed {
-		t.Fatalf("subst drive type %d, want a fixed drive that has no Recycle Bin", kind)
+	gotPath, gotSize := decodeRecycleRecord(t, data, original)
+	if gotPath != original {
+		t.Fatalf("path = %q, want %s", gotPath, original)
 	}
-	binRoot := letter + `:\$Recycle.Bin`
-	if _, err := os.Lstat(binRoot); !os.IsNotExist(err) {
-		t.Fatalf("%s is already there: %v", binRoot, err)
-	}
-	src := letter + `:\keep.txt`
-	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	putBack(t, root, src)
-	before := mustID(t, src)
-	err = bin(t).Move(root, src)
-	if err == nil {
-		t.Fatal("Move reported success on a volume with no Recycle Bin")
-	}
-	if _, statErr := os.Lstat(binRoot); !os.IsNotExist(statErr) {
-		t.Fatalf("Move created %s: %v", binRoot, statErr)
-	}
-	got, readErr := os.ReadFile(src)
-	if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
-		t.Fatalf("the file was not left in place: %v; file %q, %v", err, got, readErr)
+	if gotSize != size {
+		t.Fatalf("size = %d, want %d", gotSize, size)
 	}
 }
 
-func TestAPathOnAnotherDriveIsTrashedOrLeftInPlace(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
-	letter := freeDrive(t)
-	dir := t.TempDir()
-	if out, err := exec.Command("subst", letter+":", dir).CombinedOutput(); err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("subst %s: %v: %s", letter, err, out)
-		}
-		t.Fatalf("subst %s: %v: %s", letter, err, out)
-	}
-	t.Cleanup(func() {
-		_ = exec.Command("subst", letter+":", "/d").Run()
-	})
-	src := letter + `:\keep.txt`
-	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	putBack(t, letter+`:\`, src)
-	before := mustID(t, src)
-	err := bin(t).Move(letter+`:\`, src)
-	if err != nil {
-		got, readErr := os.ReadFile(src)
-		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
-			t.Fatalf("a failed Move on %s: removed the file: %v; file %q, %v", letter, err, got, readErr)
-		}
-		return
-	}
-	if _, statErr := os.Lstat(src); !os.IsNotExist(statErr) {
-		t.Fatalf("Move reported success and left the file: %v", statErr)
-	}
-	if err := bin(t).Restore(letter+`:\`, src); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(src)
-	if err != nil || string(got) != "keep\n" || mustID(t, src) != before {
-		t.Fatalf("restored %q, %v", got, err)
-	}
-}
-
-func bin(t *testing.T) Mover {
-	t.Helper()
-	mover, err := Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mover.dir != "" {
-		t.Fatal("Open used a private directory; the Recycle Bin was not asked")
-	}
-	return mover
-}
-
-func putBack(t *testing.T, root, path string) {
-	t.Helper()
-	t.Cleanup(func() {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			return
-		}
-		mover, err := Open()
-		if err != nil {
-			return
-		}
-		_ = mover.Restore(root, path)
-	})
-}
-
-func recycledSuffix(t *testing.T, binDir, abs string) string {
-	t.Helper()
-	suffix, err := findRecycled(binDir, abs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return suffix
-}
-
-// documentedBin is <volume>\$Recycle.Bin\<SID>, the folder the shell lists.
-// It does not use the mover's own path helper.
-func documentedBin(t *testing.T, abs string) string {
-	t.Helper()
-	vol := filepath.VolumeName(abs)
-	if vol == "" {
-		t.Fatalf("%s has no volume", abs)
-	}
-	if !strings.HasSuffix(vol, `\`) {
-		vol += `\`
-	}
-	sid, err := currentSID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(vol, "$Recycle.Bin", sid)
-}
-
-// recycleRecord reads the $I file whose path bytes are abs. The match is
-// the raw UTF-16 path, not the mover's record parser.
-func recycleRecord(t *testing.T, abs string) (payload string, info []byte) {
-	t.Helper()
-	home := documentedBin(t, abs)
-	entries, err := os.ReadDir(home)
-	if err != nil {
-		t.Fatalf("the Recycle Bin: %v", err)
-	}
-	needle := utf16Bytes(utf16.Encode([]rune(abs + "\x00")))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "$I") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(home, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Contains(data, needle) {
-			continue
-		}
-		return filepath.Join(home, "$R"+strings.TrimPrefix(e.Name(), "$I")), data
-	}
-	t.Fatalf("%s is not in the Recycle Bin", abs)
-	return "", nil
-}
-
-// decodeRecycleRecord reads a version-2 $I file. The path length counts
-// UTF-16 code units and includes the NUL, and the file ends at the path.
+// decodeRecycleRecord reads a version-2 $I file without the production
+// parser. The path length counts UTF-16 code units and includes the NUL,
+// and the file ends at the path.
 func decodeRecycleRecord(t *testing.T, data []byte, abs string) (string, uint64) {
 	t.Helper()
 	if len(data) < 28 {
@@ -665,12 +442,305 @@ func decodeRecycleRecord(t *testing.T, data []byte, abs string) (string, uint64)
 	return string(utf16.Decode(chars[:len(chars)-1])), binary.LittleEndian.Uint64(data[8:16])
 }
 
-func utf16Bytes(units []uint16) []byte {
-	out := make([]byte, len(units)*2)
-	for i, u := range units {
-		binary.LittleEndian.PutUint16(out[i*2:], u)
+func TestAMoveIntoTheRecycleBinRestoresTheSameFile(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	root := ownVolume(t)
+	src := filepath.Join(root, "keep.txt")
+	body := []byte("keep\n")
+	if err := os.WriteFile(src, body, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	return out
+	before := mustID(t, src)
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, root, src)
+	mover := bin(t)
+	if err := mover.Move(root, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(src); !os.IsNotExist(err) {
+		t.Fatalf("the file is still in place: %v", err)
+	}
+	gotPath, gotSize := decodeRecycleRecord(t, recycleInfo(t, root), abs)
+	if gotPath != abs {
+		t.Fatalf("record path = %q, want %s", gotPath, abs)
+	}
+	if gotSize != uint64(len(body)) {
+		t.Fatalf("record size = %d, want %d", gotSize, len(body))
+	}
+	if err := mover.Restore(root, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != string(body) || mustID(t, src) != before {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
+// recycleInfo is the one $I record under the test's Recycle Bin. The bytes
+// are decoded by the test, not by the production parser.
+func recycleInfo(t *testing.T, root string) []byte {
+	t.Helper()
+	var found []string
+	err := filepath.WalkDir(filepath.Join(root, "$Recycle.Bin"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasPrefix(d.Name(), "$I") {
+			found = append(found, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d $I records, want one", len(found))
+	}
+	data, err := os.ReadFile(found[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	dir := ownVolume(t)
+	src := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := mustID(t, src)
+	held := holdExclusive(t, src)
+	defer func() { _ = syscall.CloseHandle(held) }()
+	err := moveIntoBin(t, dir, src)
+	if err == nil {
+		t.Fatal("Move of a file that cannot be renamed returned no error")
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != "keep\n" {
+		t.Fatalf("the file is %q, %v, want it left in place", got, err)
+	}
+	if mustID(t, src) != before {
+		t.Errorf("the file was replaced")
+	}
+}
+
+func TestALongPathIsTrashedOrLeftInPlace(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	dir := ownVolume(t)
+	cur := dir
+	for len(cur) < 280 {
+		cur = filepath.Join(cur, "nested-name")
+	}
+	if err := os.MkdirAll(cur, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(cur, "keep.txt")
+	if len(src) <= 260 {
+		t.Fatalf("path length %d, want a path past 260 characters", len(src))
+	}
+	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, dir, src)
+	before := mustID(t, src)
+	err := moveIntoBin(t, dir, src)
+	if err != nil {
+		got, readErr := os.ReadFile(src)
+		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
+			t.Fatalf("a failed Move of a long path removed it: %v; file %q, %v", err, got, readErr)
+		}
+		return
+	}
+	if _, statErr := os.Lstat(src); !os.IsNotExist(statErr) {
+		t.Fatalf("Move reported success and left the file: %v", statErr)
+	}
+	if err := bin(t).Restore(dir, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != "keep\n" || mustID(t, src) != before {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
+func TestARemovableOrNetworkDriveHasNoRecycleBin(t *testing.T) {
+	for _, kind := range []uintptr{0, 1, driveRemovable, driveRemote, 5, 6} {
+		if driveKeepsRecycleBin(kind) {
+			t.Errorf("drive type %d was treated as having a Recycle Bin", kind)
+		}
+	}
+	if !driveKeepsRecycleBin(driveFixed) {
+		t.Fatal("a fixed drive was refused")
+	}
+}
+
+func TestAVolumeWithNoRecycleBinIsLeftInPlace(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	root := letter + `:\`
+	kind, err := driveType(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != driveFixed {
+		t.Fatalf("subst drive type %d, want a fixed drive that has no Recycle Bin", kind)
+	}
+	binRoot := letter + `:\$Recycle.Bin`
+	if _, err := os.Lstat(binRoot); !os.IsNotExist(err) {
+		t.Fatalf("%s is already there: %v", binRoot, err)
+	}
+	src := letter + `:\keep.txt`
+	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, root, src)
+	before := mustID(t, src)
+	err = moveIntoBin(t, root, src)
+	if err == nil {
+		t.Fatal("Move reported success on a volume with no Recycle Bin")
+	}
+	if _, statErr := os.Lstat(binRoot); !os.IsNotExist(statErr) {
+		t.Fatalf("Move created %s: %v", binRoot, statErr)
+	}
+	got, readErr := os.ReadFile(src)
+	if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
+		t.Fatalf("the file was not left in place: %v; file %q, %v", err, got, readErr)
+	}
+}
+
+func TestAPathOnAnotherDriveIsTrashedOrLeftInPlace(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	if err := os.MkdirAll(filepath.Join(letter+`:\`, "$Recycle.Bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src := letter + `:\keep.txt`
+	if err := os.WriteFile(src, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, letter+`:\`, src)
+	before := mustID(t, src)
+	err := moveIntoBin(t, letter+`:\`, src)
+	if err != nil {
+		got, readErr := os.ReadFile(src)
+		if readErr != nil || string(got) != "keep\n" || mustID(t, src) != before {
+			t.Fatalf("a failed Move on %s: removed the file: %v; file %q, %v", letter, err, got, readErr)
+		}
+		return
+	}
+	if _, statErr := os.Lstat(src); !os.IsNotExist(statErr) {
+		t.Fatalf("Move reported success and left the file: %v", statErr)
+	}
+	if err := bin(t).Restore(letter+`:\`, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != "keep\n" || mustID(t, src) != before {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
+// ownVolume is a drive letter whose Recycle Bin is a directory this test
+// created. A file moved there stays inside the temporary directory the
+// drive letter names.
+func ownVolume(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	binRoot := filepath.Join(letter+`:\`, "$Recycle.Bin")
+	if err := os.MkdirAll(binRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A real Recycle Bin is hidden and a system directory. The open of the
+	// per-user folder follows that shape.
+	p, err := syscall.UTF16PtrFromString(binRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.SetFileAttributes(p, syscall.FILE_ATTRIBUTE_HIDDEN|syscall.FILE_ATTRIBUTE_SYSTEM); err != nil {
+		t.Fatal(err)
+	}
+	return letter + `:\`
+}
+
+func substTemp(t *testing.T, dir string) string {
+	t.Helper()
+	var lastOut []byte
+	var lastErr error
+	for range 8 {
+		letter := freeDrive(t)
+		out, err := exec.Command("subst", letter+":", dir).CombinedOutput()
+		if err == nil {
+			t.Cleanup(func() {
+				_ = exec.Command("subst", letter+":", "/d").Run()
+			})
+			return letter
+		}
+		lastOut, lastErr = out, err
+	}
+	if os.Getenv("CI") == "" {
+		t.Skipf("subst: %v: %s", lastErr, lastOut)
+	}
+	t.Fatalf("subst: %v: %s", lastErr, lastOut)
+	return ""
+}
+
+// moveIntoBin moves path only when the Recycle Bin it would use is on the
+// same volume as root.
+func moveIntoBin(t *testing.T, root, path string) error {
+	t.Helper()
+	if where, err := recycleBin(path); err == nil {
+		vol := filepath.VolumeName(root)
+		if vol == "" || !strings.EqualFold(filepath.VolumeName(where), vol) {
+			t.Fatalf("recycle bin %s is not on %s", where, root)
+		}
+	}
+	return bin(t).Move(root, path)
+}
+
+func bin(t *testing.T) Mover {
+	t.Helper()
+	mover, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mover.dir != "" {
+		t.Fatal("Open used a private directory; the Recycle Bin was not asked")
+	}
+	return mover
+}
+
+func putBack(t *testing.T, root, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return
+		}
+		mover, err := Open()
+		if err != nil {
+			return
+		}
+		_ = mover.Restore(root, path)
+	})
+}
+
+func onlyFile(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d files in %s, want one", len(entries), dir)
+	}
+	return filepath.Join(dir, entries[0].Name())
 }
 
 func holdExclusive(t *testing.T, path string) syscall.Handle {

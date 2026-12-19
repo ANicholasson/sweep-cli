@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
 
@@ -27,19 +26,32 @@ func TestDeleteDoesNotDescendIntoAnotherDevice(t *testing.T) {
 	if err := os.MkdirAll(mountPoint, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join("/dev/shm", "sweep-delete-"+strconv.Itoa(os.Getpid()))
+	outside := filepath.Join(dir, "other-device")
 	if err := os.MkdirAll(outside, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.RemoveAll(outside) }()
+	if err := unix.Mount("tmpfs", outside, "tmpfs", 0, ""); err != nil {
+		t.Fatalf("a separate device: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(outside, unix.MNT_DETACH) })
 	secret := filepath.Join(outside, "precious.txt")
 	if err := os.WriteFile(secret, []byte("precious\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var parent, source unix.Stat_t
+	if err := unix.Stat(candidate, &parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(outside, &source); err != nil {
+		t.Fatal(err)
+	}
+	if parent.Dev == source.Dev {
+		t.Fatalf("source device %d, parent device %d, want two devices", source.Dev, parent.Dev)
+	}
 	if err := unix.Mount(outside, mountPoint, "", unix.MS_BIND, ""); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) }()
+	t.Cleanup(func() { _ = unix.Unmount(mountPoint, unix.MNT_DETACH) })
 
 	err := (Mover{}).Delete(root, candidate)
 	got, rerr := os.ReadFile(secret)
@@ -205,12 +217,13 @@ func TestMountIDOpenRefusesASameFilesystemBindMount(t *testing.T) {
 
 // inMountNamespace reports whether this process may bind-mount. The parent
 // runs the test again where a mount is permitted and does not run the body.
-// An unprivileged user namespace is tried first. A runner that refuses the
-// uid map uses sudo, which can make a mount namespace. Either way the test
-// fails when Delete enters the mount.
+// A user namespace is the only way in. When that namespace cannot be made
+// the test is skipped, and the skip says why. Inside it, Delete must not
+// enter the mount.
 func inMountNamespace(t *testing.T) bool {
 	t.Helper()
 	if os.Getenv("SWEEP_DELETE_MOUNT") == "1" {
+		_, _ = os.Stderr.WriteString("mount namespace ready\n")
 		return true
 	}
 	reexecInMountNamespace(t)
@@ -230,12 +243,8 @@ func reexecInMountNamespace(t *testing.T) {
 	if err == nil {
 		return
 	}
-	if !bytes.Contains(out, []byte("uid_map")) {
-		t.Fatalf("mount namespace: %v\n%s", err, out)
+	if !bytes.Contains(out, []byte("mount namespace ready")) {
+		t.Skipf("a mount namespace is not available: %v\n%s", err, out)
 	}
-	cmd = exec.Command("sudo", append([]string{"-n", "env", "SWEEP_DELETE_MOUNT=1", "unshare", "--mount"}, testArgs...)...)
-	out, err = cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("mount namespace: %v\n%s", err, out)
-	}
+	t.Fatalf("mount namespace: %v\n%s", err, out)
 }

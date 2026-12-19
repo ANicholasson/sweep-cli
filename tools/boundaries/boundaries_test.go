@@ -259,12 +259,44 @@ func TestBoundaries(t *testing.T) {
 			files: map[string]string{"internal/report/report.go": "package report\n\nfunc {\n"},
 			want:  []string{`internal/report/report.go:3:6: readable: does not parse (expected 'IDENT', found '{'), so no boundary can vouch for it`},
 		},
+
+		{
+			name: "a test names the program",
+			files: map[string]string{
+				"internal/system/trash/delete_mount_test.go": "package trash\n\nimport \"os/exec\"\n\nfunc run() {\n\texec.Command(\"" + refused() + "\", \"-n\")\n}\n",
+			},
+			want: []string{"internal/system/trash/delete_mount_test.go:6:15: tests-name-no-sudo: names " + refused()},
+		},
+		{
+			name:  "a test function is named the program",
+			files: map[string]string{"cmd/sweep/mount_test.go": "package main\n\nfunc " + refused() + "() {}\n"},
+			want:  []string{"cmd/sweep/mount_test.go:3:6: tests-name-no-sudo: names " + refused()},
+		},
+		{
+			name:  "a test names a path to the program",
+			files: map[string]string{"cmd/sweep/mount_test.go": "package main\n\nconst bin = \"/usr/bin/" + refused() + "\"\n"},
+			want:  []string{"cmd/sweep/mount_test.go:3:13: tests-name-no-sudo: names " + refused()},
+		},
+		{
+			name:  "a test names a command that runs the program",
+			files: map[string]string{"cmd/sweep/mount_test.go": "package main\n\nconst cmd = \"" + refused() + " -n unshare\"\n"},
+			want:  []string{"cmd/sweep/mount_test.go:3:13: tests-name-no-sudo: names " + refused()},
+		},
+		{
+			name:  "a hyphenated word is not the program",
+			files: map[string]string{"cmd/sweep/mount_test.go": "package main\n\nconst name = \"tests-name-no-" + refused() + "\"\n"},
+		},
+		{
+			name:  "a file that is not a test names the program",
+			files: map[string]string{"internal/system/files/note.go": "package files\n\nconst name = \"" + refused() + "\"\n"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fsys := fstest.MapFS{
 				"go.mod":                         {Data: []byte("module example.com/sweep\n\ngo 1.27\n")},
 				"cmd/sweep/main.go":              {Data: []byte("package main\n\nfunc main() {}\n")},
+				"cmd/sweep/main_test.go":         {Data: []byte("package main\n")},
 				"internal/domain/doc.go":         {Data: []byte("package domain\n")},
 				"internal/system/files/files.go": {Data: []byte("package files\n")},
 			}
@@ -290,6 +322,8 @@ func TestBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func refused() string { return "su" + "do" }
 
 func TestOutsideAModuleNothingIsJudged(t *testing.T) {
 	_, err := check(fstest.MapFS{"main.go": {Data: []byte("package main\n")}}, boundaries)

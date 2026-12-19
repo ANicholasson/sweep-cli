@@ -33,10 +33,11 @@ const (
 )
 
 var (
-	getVolumePathName = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
-	getDriveType      = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
-	setFileAttributes = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
-	shChangeNotify    = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
+	getVolumePathName                = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
+	getVolumeNameForVolumeMountPoint = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumeNameForVolumeMountPointW")
+	getDriveType                     = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
+	setFileAttributes                = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
+	shChangeNotify                   = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
 )
 
 const (
@@ -187,7 +188,26 @@ func driveType(root string) (uintptr, error) {
 	return r, nil
 }
 
+// volumeOf is the mount point that holds path, with a trailing separator.
+// GetVolumePathName is that mount point on a real volume. On a subst drive
+// it fails for a file at the drive root, and for a file in a directory it
+// returns that directory. Neither is a mount point on the path's own drive,
+// and the Recycle Bin is at the drive root, so that root is the volume.
 func volumeOf(path string) (string, error) {
+	vol, err := reportedVolume(path)
+	if err == nil && mountPoint(vol) && sameDrive(vol, path) {
+		return vol, nil
+	}
+	if drive := driveRoot(path); drive != "" {
+		return drive, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%s has no volume", path)
+}
+
+func reportedVolume(path string) (string, error) {
 	vol, err := volumePath(path)
 	if err != nil {
 		vol, err = volumePath(filepath.Dir(path))
@@ -203,6 +223,41 @@ func volumeOf(path string) (string, error) {
 		vol += `\`
 	}
 	return vol, nil
+}
+
+// driveRoot is the drive or share that path lives on, with a trailing separator.
+func driveRoot(path string) string {
+	vol := filepath.VolumeName(stripExtended(path))
+	if vol == "" {
+		return ""
+	}
+	if strings.HasPrefix(vol, `\\`) {
+		if strings.HasSuffix(vol, `\`) {
+			return vol
+		}
+		return vol + `\`
+	}
+	return strings.TrimRight(vol, `\`) + `\`
+}
+
+func sameDrive(vol, path string) bool {
+	return strings.EqualFold(filepath.VolumeName(stripExtended(vol)), filepath.VolumeName(stripExtended(path)))
+}
+
+// mountPoint reports whether vol is a volume mount point. vol has a
+// trailing separator, which the call requires.
+func mountPoint(vol string) bool {
+	p, err := syscall.UTF16PtrFromString(long(vol))
+	if err != nil {
+		return false
+	}
+	buf := make([]uint16, 128)
+	r, _, _ := getVolumeNameForVolumeMountPoint.Call(
+		uintptr(unsafe.Pointer(p)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	return r != 0
 }
 
 func volumePath(path string) (string, error) {

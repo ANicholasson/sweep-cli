@@ -10,10 +10,10 @@ import (
 	"github.com/ANicholasson/sweep-cli/internal/system/trash"
 )
 
-func TestCleanUsesTheRecycleBinWhenTheTrashDirectoryIsUnset(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+func TestCleanRestoresFromTheTrashDirectory(t *testing.T) {
 	b := build(t)
-	b.omitData = true
+	b.data = t.TempDir()
+	t.Setenv("XDG_DATA_HOME", b.data)
 	dir, key := b.buildFixture(t)
 	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
 	root := at(key.Root)
