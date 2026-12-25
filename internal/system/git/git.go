@@ -328,38 +328,6 @@ func (l Local) gitDir(dir string) (string, bool) {
 	return filepath.Clean(id), true
 }
 
-// repoHome is the directory that holds the .git entry of the repository git
-// finds from from. git -C of that directory reads this repository's index
-// and prints names relative to it. A work tree shared with another
-// repository is not that directory.
-func repoHome(from, id string) (string, bool) {
-	if regularFile(from) {
-		from = filepath.Dir(from)
-	}
-	dir, err := evalOpened(from)
-	if err != nil {
-		return "", false
-	}
-	dir = filepath.Clean(dir)
-	for {
-		holds, unreadable := gitEntry(dir)
-		if unreadable {
-			return "", false
-		}
-		if holds {
-			here, err := gitEntryDir(dir)
-			if err == nil && (here == id || samePath(here, id)) {
-				return dir, true
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		dir = parent
-	}
-}
-
 // tracks reports whether the repository git finds from `from` tracks a file
 // beneath path. top is that repository's work tree. from is a directory git
 // answers from for this repository: two repositories can share one work
@@ -725,7 +693,7 @@ func (l Local) repoIndex(from, top string) (*indexedRepo, bool) {
 			return got, true
 		}
 	}
-	built := l.readRepoIndex(from, id, top)
+	built := l.readRepoIndex(id, top)
 	if built.err != nil {
 		return nil, false
 	}
@@ -762,12 +730,12 @@ func (l Local) indexFreshness(from, remembered string) (indexFreshness, bool) {
 	return indexFreshness{path: path, mod: info.ModTime(), size: info.Size(), exists: true}, true
 }
 
-func (l Local) readRepoIndex(from, id, top string) *indexedRepo {
-	home, ok := repoHome(from, id)
-	if !ok {
-		return &indexedRepo{err: errors.New("git: home")}
-	}
-	out, err := l.git(home, "ls-files", "-z", "--full-name")
+func (l Local) readRepoIndex(id, top string) *indexedRepo {
+	// -C of the work tree alone would open another repository that shares
+	// that directory. --git-dir keeps this repository, and the listing is
+	// the whole work tree: ls-files from the directory that holds .git
+	// reports only paths under that directory.
+	out, err := l.git(top, "--git-dir", id, "ls-files", "-z", "--full-name")
 	if err != nil {
 		return &indexedRepo{err: err}
 	}

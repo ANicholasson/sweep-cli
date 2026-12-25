@@ -73,7 +73,7 @@ func adapterReads() [][]string {
 	return [][]string{
 		{"ls-files", "-z", "--", ":(literal)src.txt"},
 		{"ls-files", "-z"},
-		{"ls-files", "-z", "--full-name"},
+		{"--git-dir", "<git-dir>", "ls-files", "-z", "--full-name"},
 		{"rev-parse", "--path-format=absolute", "--git-path", "index"},
 		{"rev-parse", "--show-toplevel"},
 		{"rev-parse", "--path-format=absolute", "--show-toplevel"},
@@ -428,6 +428,7 @@ func readTails(t *testing.T, log string) [][]string {
 		if tail == nil {
 			t.Fatalf("read %q has no -C directory", inv.Args)
 		}
+		tail = canonGitDir(tail)
 		key := strings.Join(tail, "\x00")
 		if seen[key] {
 			continue
@@ -439,6 +440,18 @@ func readTails(t *testing.T, log string) [][]string {
 		t.Fatal("the adapter made no git read")
 	}
 	return got
+}
+
+// canonGitDir replaces the path after --git-dir. That path is the
+// repository under test, and it is not part of the read.
+func canonGitDir(args []string) []string {
+	out := append([]string{}, args...)
+	for i := 0; i+1 < len(out); i++ {
+		if out[i] == "--git-dir" {
+			out[i+1] = "<git-dir>"
+		}
+	}
+	return out
 }
 
 func afterDir(args []string) []string {

@@ -22,7 +22,7 @@ func TestASharedWorkTreeReadsTheNearestIndex(t *testing.T) {
 	outer := filepath.Join(top, "outer")
 	app := filepath.Join(outer, "app")
 	real := filepath.Join(app, "real")
-	alias := filepath.Join(app, "alias")
+	alias := filepath.Join(outer, "alias")
 	modules := filepath.Join(real, "node_modules")
 	if err := os.MkdirAll(modules, 0o755); err != nil {
 		t.Fatal(err)
@@ -43,8 +43,18 @@ func TestASharedWorkTreeReadsTheNearestIndex(t *testing.T) {
 	git(t, app, "init", "-q", "-b", "main")
 	git(t, app, "config", "core.worktree", outer)
 	gitDir := filepath.Join(app, ".git")
-	git(t, outer, "--git-dir", gitDir, "add", "-f", "app/alias/node_modules/a.js")
+	git(t, outer, "--git-dir", gitDir, "add", "-f", "alias/node_modules/a.js")
 	git(t, outer, "--git-dir", gitDir, "commit", "-q", "-m", "Track")
+
+	home := exec.Command("git", "ls-files", "--full-name")
+	home.Dir = app
+	listed, err := home.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 0 {
+		t.Fatalf("ls-files from the directory that holds .git is %q, want empty so the index name is outside that directory", listed)
+	}
 
 	cmd := exec.Command("git", "ls-files")
 	cmd.Dir = modules
