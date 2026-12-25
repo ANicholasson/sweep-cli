@@ -12,7 +12,9 @@ const (
 	// Untracked means the path is inside a work tree and holds no file git
 	// tracks. The Git rule does not keep it.
 	Untracked
-	// Tracked means the path holds a file git tracks. The Git rule keeps it.
+	// Tracked means a repository whose work tree contains the path tracks a
+	// file beneath it, not only the nearest repository. The Git rule keeps
+	// the path.
 	Tracked
 	// Unknown means git is missing or failed, so there is no answer. The
 	// Git rule keeps the path.
@@ -26,9 +28,10 @@ type Git interface {
 	// Reclaimable reports whether path is a linked worktree, not the main
 	// one, with nothing uncommitted or untracked, whose commits exist on a
 	// branch or remote, and which is not locked. A nested repository's
-	// tracked files, an index flag that hides a local edit, a directory
-	// git could not list, or a lock from git worktree lock, keep it from
-	// being reclaimed. A missing git, or any failure, is false.
+	// tracked files, a file an outer repository tracks, an index flag that
+	// hides a local edit, a directory git could not list, or a lock from
+	// git worktree lock, keep it from being reclaimed. A missing git, or
+	// any failure, is false.
 	Reclaimable(path string) bool
 	// Linked reports whether path is a linked worktree root, not the main
 	// one. It does not ask whether the worktree can be reclaimed. A missing

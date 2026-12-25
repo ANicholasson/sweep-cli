@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -34,19 +36,44 @@ type binaries struct {
 	pwd string
 }
 
+var (
+	builtOnce sync.Once
+	builtBins binaries
+	builtErr  error
+
+	fixtureOnce sync.Once
+	fixtureSrc  string
+	fixtureKey  answerKey
+	fixtureErr  error
+)
+
 func build(t *testing.T) binaries {
 	t.Helper()
-	dir := t.TempDir()
-	exe := func(name string) string {
-		if runtime.GOOS == "windows" {
-			name += ".exe"
+	builtOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sweep-test-bin-")
+		if err != nil {
+			builtErr = err
+			return
 		}
-		return filepath.Join(dir, name)
+		exe := func(name string) string {
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			return filepath.Join(dir, name)
+		}
+		builtBins = binaries{sweep: exe("sweep"), fixture: exe("fixture")}
+		if out, err := exec.Command("go", "build", "-o", builtBins.sweep, ".").CombinedOutput(); err != nil {
+			builtErr = fmt.Errorf("go build sweep: %w\n%s", err, out)
+			return
+		}
+		if out, err := exec.Command("go", "build", "-o", builtBins.fixture, "../../tools/fixture").CombinedOutput(); err != nil {
+			builtErr = fmt.Errorf("go build fixture: %w\n%s", err, out)
+		}
+	})
+	if builtErr != nil {
+		t.Fatal(builtErr)
 	}
-	b := binaries{sweep: exe("sweep"), fixture: exe("fixture")}
-	command(t, "go", "build", "-o", b.sweep, ".")
-	command(t, "go", "build", "-o", b.fixture, "../../tools/fixture")
-	return b
+	return builtBins
 }
 
 type answerKey struct {
@@ -59,20 +86,209 @@ type answerKey struct {
 
 func (b binaries) buildFixture(t *testing.T) (string, answerKey) {
 	t.Helper()
+	fixtureOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "sweep-test-fixture-")
+		if err != nil {
+			fixtureErr = err
+			return
+		}
+		fixtureSrc = filepath.Join(dir, "fixture")
+		if out, err := exec.Command(b.fixture, fixtureSrc).CombinedOutput(); err != nil {
+			fixtureErr = fmt.Errorf("fixture: %w\n%s", err, out)
+			return
+		}
+		data, err := os.ReadFile(filepath.Join(fixtureSrc, "answer-key.json"))
+		if err != nil {
+			fixtureErr = err
+			return
+		}
+		if err := json.Unmarshal(data, &fixtureKey); err != nil {
+			fixtureErr = err
+			return
+		}
+		if fixtureKey.Version != 1 {
+			fixtureErr = fmt.Errorf("the Answer key is version %d, and these tests read version 1", fixtureKey.Version)
+		}
+	})
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
+	}
 	dir := filepath.Join(t.TempDir(), "fixture")
-	command(t, b.fixture, dir)
-	data, err := os.ReadFile(filepath.Join(dir, "answer-key.json"))
+	if err := copyFixture(fixtureSrc, dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir, fixtureKey
+}
+
+// copyFixture copies a Fixture the fixture tool built. Hard links stay one
+// file, a symlink or a Windows junction stays a Link, and times stay so git
+// still sees the same work tree.
+func copyFixture(src, dst string) error {
+	type seenFile struct {
+		info os.FileInfo
+		path string
+	}
+	var seen []seenFile
+	var dirs []string
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			mapped, err := copiedLinkTarget(src, dst, p, link)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(mapped, target)
+		case info.Mode()&fs.ModeIrregular != 0:
+			link, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			mapped, err := copiedLinkTarget(src, dst, p, link)
+			if err != nil {
+				return err
+			}
+			if err := makeJunction(target, mapped); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case d.IsDir():
+			dirs = append(dirs, p)
+			return os.MkdirAll(target, info.Mode().Perm())
+		default:
+			for _, s := range seen {
+				if os.SameFile(info, s.info) {
+					return os.Link(s.path, target)
+				}
+			}
+			if err := copyFile(p, target, info.Mode().Perm()); err != nil {
+				return err
+			}
+			seen = append(seen, seenFile{info: info, path: target})
+			return os.Chtimes(target, info.ModTime(), info.ModTime())
+		}
+	})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	var key answerKey
-	if err := json.Unmarshal(data, &key); err != nil {
-		t.Fatal(err)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		info, err := os.Lstat(dirs[i])
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, dirs[i])
+		if err != nil {
+			return err
+		}
+		if err := os.Chtimes(filepath.Join(dst, rel), info.ModTime(), info.ModTime()); err != nil {
+			return err
+		}
 	}
-	if key.Version != 1 {
-		t.Fatalf("the Answer key is version %d, and these tests read version 1", key.Version)
+	return nil
+}
+
+func copyFile(src, dst string, perm os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	return dir, key
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		_ = in.Close()
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	inErr := in.Close()
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if inErr != nil {
+		return inErr
+	}
+	return closeErr
+}
+
+func makeJunction(path, target string) error {
+	if runtime.GOOS != "windows" {
+		return os.Symlink(target, path)
+	}
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", path, target).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("mklink /J: %w: %s", err, out)
+	}
+	return nil
+}
+
+// copiedLinkTarget is the target a copied Link should use. A Windows
+// junction can name its target in the NT namespace, which mklink does not
+// accept. An absolute target inside the source Fixture is rewritten into
+// the copy, so the copy does not keep pointing at the shared tree.
+func copiedLinkTarget(src, dst, linkPath, raw string) (string, error) {
+	target := junctionDOS(raw)
+	abs := target
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(filepath.Dir(linkPath), abs)
+	}
+	if opened, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = opened
+	}
+	srcReal := src
+	if opened, err := filepath.EvalSymlinks(src); err == nil {
+		srcReal = opened
+	}
+	rel, err := filepath.Rel(srcReal, abs)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		if filepath.IsAbs(target) {
+			return target, nil
+		}
+		return abs, nil
+	}
+	return filepath.Join(dst, rel), nil
+}
+
+func junctionDOS(target string) string {
+	switch {
+	case strings.HasPrefix(target, `\??\UNC\`):
+		return `\\` + target[len(`\??\UNC\`):]
+	case strings.HasPrefix(target, `\??\Volume{`):
+		return `\\?\` + target[len(`\??\`):]
+	case strings.HasPrefix(target, `\??\`):
+		return target[len(`\??\`):]
+	case strings.HasPrefix(target, `\\?\UNC\`):
+		return `\\` + target[len(`\\?\UNC\`):]
+	case strings.HasPrefix(target, `\\?\Volume{`):
+		return target
+	case strings.HasPrefix(target, `\\?\`):
+		rest := target[len(`\\?\`):]
+		if len(rest) >= 2 && rest[1] == ':' {
+			return rest
+		}
+		return target
+	default:
+		return target
+	}
 }
 
 type ran struct {
@@ -425,4 +641,66 @@ func without(env []string, names ...string) []string {
 		}
 	}
 	return kept
+}
+
+func TestCopiedLinkTargetRewritesIntoTheCopy(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	inside := filepath.Join(src, "outside", "stash-app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "projects", "linked-app", "through")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := copiedLinkTarget(src, dst, link, `\??\`+inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dst, "outside", "stash-app")
+	if got != want {
+		t.Errorf("copied target = %q, want %q", got, want)
+	}
+	rel, err := copiedLinkTarget(src, dst, link, filepath.Join("..", "..", "outside", "stash-app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel != want {
+		t.Errorf("relative copied target = %q, want %q", rel, want)
+	}
+}
+
+func TestCopyFixtureRewritesALinkIntoTheCopy(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "fixture")
+	inside := filepath.Join(src, "outside", "stash-app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inside, "note.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "through")
+	if err := makeJunction(link, inside); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFixture(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Readlink(filepath.Join(dst, "through"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = junctionDOS(got)
+	if !filepath.IsAbs(got) {
+		got = filepath.Join(dst, got)
+	}
+	want := filepath.Join(dst, "outside", "stash-app")
+	if filepath.Clean(got) != want {
+		t.Errorf("copied link target = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(got, "note.txt")); err != nil {
+		t.Errorf("the copied link does not reach the copied tree: %v", err)
+	}
 }
