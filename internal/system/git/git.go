@@ -1148,6 +1148,17 @@ func (l Local) Reclaimable(path string) bool {
 	if err != nil || nested == safety.Tracked || nested == safety.Unknown {
 		return false
 	}
+	// The worktree's own tracked files do not keep it. A repository above
+	// it can still track a file inside it, and a Clean of the worktree
+	// would take that file.
+	top, skipped, ok := l.workTree(path)
+	if !ok || skipped {
+		return false
+	}
+	above, ok := l.reposAbove(top, path)
+	if !ok || above {
+		return false
+	}
 	return l.cleanTree(path) && l.published(path)
 }
 

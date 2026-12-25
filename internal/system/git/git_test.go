@@ -1178,6 +1178,88 @@ func TestANestedRepositoryKeepsTheWorktree(t *testing.T) {
 	}
 }
 
+func TestAnOuterRepositoryKeepsTheWorktree(t *testing.T) {
+	top := t.TempDir()
+	main := filepath.Join(top, "main")
+	outer := filepath.Join(top, "outer")
+	wt := filepath.Join(outer, "wt")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, "README"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, main, "init", "-q", "-b", "main")
+	git(t, main, "add", "--", "README")
+	git(t, main, "commit", "-q", "-m", "main")
+	git(t, main, "branch", "side")
+	if err := os.WriteFile(filepath.Join(wt, "README"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "--", "wt/README")
+	git(t, outer, "commit", "-q", "-m", "outer")
+	removeTree(t, wt)
+	git(t, main, "worktree", "add", "-q", wt, "side")
+	listed, err := exec.Command("git", "-C", outer, "--no-optional-locks", "ls-files").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(listed, []byte("wt/README")) {
+		t.Fatalf("the outer repository lists %q, want wt/README", listed)
+	}
+	before := stamp(t, outer)
+	if (Local{}).Reclaimable(wt) {
+		t.Fatal("a worktree whose outer repository tracks a file inside it is reclaimable")
+	}
+	if !(Local{}).Linked(wt) {
+		t.Fatal("the path is not a linked worktree")
+	}
+	if diff := mutation(before, stamp(t, outer)); diff != "" {
+		t.Errorf("the outer repository changed:\n%s", diff)
+	}
+}
+
+func TestAnOuterRepositoryThatTracksNothingLeavesTheWorktreeReclaimable(t *testing.T) {
+	top := t.TempDir()
+	main := filepath.Join(top, "main")
+	outer := filepath.Join(top, "outer")
+	wt := filepath.Join(outer, "wt")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, "README"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, main, "init", "-q", "-b", "main")
+	git(t, main, "add", "--", "README")
+	git(t, main, "commit", "-q", "-m", "main")
+	git(t, main, "branch", "side")
+	if err := os.WriteFile(filepath.Join(outer, "note.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "--", "note.txt")
+	git(t, outer, "commit", "-q", "-m", "outer")
+	git(t, main, "worktree", "add", "-q", wt, "side")
+	exclude := filepath.Join(outer, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("wt/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !(Local{}).Reclaimable(wt) {
+		t.Fatal("a worktree whose outer repository tracks nothing inside it is not reclaimable")
+	}
+}
+
 func TestANestedRepositoryThatTracksNothingLeavesTheWorktreeReclaimable(t *testing.T) {
 	repo, kept := oneWorktree(t)
 	vendor := filepath.Join(kept, "vendor")
@@ -1230,6 +1312,19 @@ func innermost(file string, repos []string) string {
 		}
 	}
 	return best
+}
+
+func removeTree(t *testing.T, path string) {
+	t.Helper()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "rmdir", "/s", "/q", path)
+	} else {
+		cmd = exec.Command("rm", "-rf", path)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("remove %s: %v\n%s", path, err, out)
+	}
 }
 
 func git(t *testing.T, dir string, args ...string) {
