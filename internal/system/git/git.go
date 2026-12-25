@@ -1432,13 +1432,20 @@ func gitEntry(dir string) (present, unreadable bool) {
 
 // gitEntryDir is the git directory the .git entry in dir names. It does not
 // ask git: git skips a .git it cannot read and would answer from a
-// repository above. A .git file is a worktree pointer. A failed read is
+// repository above. A .git symlink is followed: a directory target is the
+// git directory, and a file target is a worktree pointer. A failed read is
 // not an answer.
 func gitEntryDir(dir string) (string, error) {
 	p := filepath.Join(dir, ".git")
 	info, err := os.Lstat(p)
 	if err != nil {
 		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(p)
+		if err != nil {
+			return "", err
+		}
 	}
 	if info.IsDir() {
 		opened, err := evalOpened(p)

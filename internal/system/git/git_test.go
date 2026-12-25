@@ -537,6 +537,50 @@ func TestRelWithinFoldsCase(t *testing.T) {
 	}
 }
 
+func TestASymlinkedGitDirectoryIsAsked(t *testing.T) {
+	top := t.TempDir()
+	store := filepath.Join(top, "store", "outer.git")
+	modules := filepath.Join(top, "outer", "app", "node_modules")
+	kept := filepath.Join(modules, "x", "a.js")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, "outer", "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(top, "outer")
+	git(t, outer, "--git-dir", store, "--work-tree", outer, "init", "-q", "-b", "main")
+	if err := os.Symlink(store, filepath.Join(outer, ".git")); err != nil {
+		if runtime.GOOS == "windows" && os.Getenv("CI") == "" {
+			t.Skipf("this account may not make a symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	git(t, outer, "add", "-f", "app")
+	git(t, outer, "commit", "-q", "-m", "Track")
+	git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
+	listed, err := exec.Command("git", "-C", outer, "--no-optional-locks", "ls-files").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(listed), "app/node_modules/x/a.js") {
+		t.Fatalf("the outer repository lists %q, want the tracked file", listed)
+	}
+
+	if got := (Local{}).State(modules); got != safety.Tracked {
+		t.Errorf("State = %v, want Tracked", got)
+	}
+	if got := (Local{}).State(kept); got != safety.Tracked {
+		t.Errorf("State of the file = %v, want Tracked", got)
+	}
+}
+
 func TestASkippedContainingRepositoryStaysUnknown(t *testing.T) {
 	top := t.TempDir()
 	modules := filepath.Join(top, "outer", "middle", "inner", "node_modules")
