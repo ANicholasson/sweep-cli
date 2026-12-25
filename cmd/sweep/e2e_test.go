@@ -149,13 +149,21 @@ func copyFixture(src, dst string) error {
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			mapped, err := copiedLinkTarget(src, dst, p, link)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(mapped, target)
 		case info.Mode()&fs.ModeIrregular != 0:
 			link, err := os.Readlink(p)
 			if err != nil {
 				return err
 			}
-			if err := makeJunction(target, link); err != nil {
+			mapped, err := copiedLinkTarget(src, dst, p, link)
+			if err != nil {
+				return err
+			}
+			if err := makeJunction(target, mapped); err != nil {
 				return err
 			}
 			if d.IsDir() {
@@ -228,6 +236,59 @@ func makeJunction(path, target string) error {
 		return fmt.Errorf("mklink /J: %w: %s", err, out)
 	}
 	return nil
+}
+
+// copiedLinkTarget is the target a copied Link should use. A Windows
+// junction can name its target in the NT namespace, which mklink does not
+// accept. An absolute target inside the source Fixture is rewritten into
+// the copy, so the copy does not keep pointing at the shared tree.
+func copiedLinkTarget(src, dst, linkPath, raw string) (string, error) {
+	target := junctionDOS(raw)
+	abs := target
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(filepath.Dir(linkPath), abs)
+	}
+	if opened, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = opened
+	}
+	srcReal := src
+	if opened, err := filepath.EvalSymlinks(src); err == nil {
+		srcReal = opened
+	}
+	rel, err := filepath.Rel(srcReal, abs)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		if filepath.IsAbs(target) {
+			return target, nil
+		}
+		return abs, nil
+	}
+	return filepath.Join(dst, rel), nil
+}
+
+func junctionDOS(target string) string {
+	switch {
+	case strings.HasPrefix(target, `\??\UNC\`):
+		return `\\` + target[len(`\??\UNC\`):]
+	case strings.HasPrefix(target, `\??\Volume{`):
+		return `\\?\` + target[len(`\??\`):]
+	case strings.HasPrefix(target, `\??\`):
+		return target[len(`\??\`):]
+	case strings.HasPrefix(target, `\\?\UNC\`):
+		return `\\` + target[len(`\\?\UNC\`):]
+	case strings.HasPrefix(target, `\\?\Volume{`):
+		return target
+	case strings.HasPrefix(target, `\\?\`):
+		rest := target[len(`\\?\`):]
+		if len(rest) >= 2 && rest[1] == ':' {
+			return rest
+		}
+		return target
+	default:
+		return target
+	}
 }
 
 type ran struct {
@@ -580,4 +641,65 @@ func without(env []string, names ...string) []string {
 		}
 	}
 	return kept
+}
+
+func TestCopiedLinkTargetRewritesIntoTheCopy(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	inside := filepath.Join(src, "outside", "stash-app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "projects", "linked-app", "through")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := copiedLinkTarget(src, dst, link, `\??\`+inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dst, "outside", "stash-app")
+	if got != want {
+		t.Errorf("copied target = %q, want %q", got, want)
+	}
+	rel, err := copiedLinkTarget(src, dst, link, filepath.Join("..", "..", "outside", "stash-app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel != want {
+		t.Errorf("relative copied target = %q, want %q", rel, want)
+	}
+}
+
+func TestCopyFixtureRewritesALinkIntoTheCopy(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "fixture")
+	inside := filepath.Join(src, "outside", "stash-app")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inside, "note.txt"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(src, "through")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFixture(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Readlink(filepath.Join(dst, "through"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(got) {
+		got = filepath.Join(dst, got)
+	}
+	want := filepath.Join(dst, "outside", "stash-app")
+	if filepath.Clean(got) != want {
+		t.Errorf("copied link target = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(got, "note.txt")); err != nil {
+		t.Errorf("the copied link does not reach the copied tree: %v", err)
+	}
 }
