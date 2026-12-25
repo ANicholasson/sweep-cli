@@ -1148,6 +1148,9 @@ func (l Local) Reclaimable(path string) bool {
 	if err != nil || nested == safety.Tracked || nested == safety.Unknown {
 		return false
 	}
+	if !l.cleanTree(path) || !l.published(path) {
+		return false
+	}
 	// The worktree's own tracked files do not keep it. A repository above
 	// it can still track a file inside it, and a Clean of the worktree
 	// would take that file.
@@ -1156,10 +1159,7 @@ func (l Local) Reclaimable(path string) bool {
 		return false
 	}
 	above, ok := l.reposAbove(top, path)
-	if !ok || above {
-		return false
-	}
-	return l.cleanTree(path) && l.published(path)
+	return ok && !above
 }
 
 // Linked reports a linked worktree root. The main worktree shares its git
