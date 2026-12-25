@@ -609,7 +609,8 @@ func TestAFailedGitQuestionIsUnknown(t *testing.T) {
 		git(t, outer, "commit", "-q", "-m", "Track")
 		git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
 		// The nearest listing is empty. The outer listing is the question
-		// that fails.
+		// that fails. git may name that work tree by another spelling of
+		// the same directory.
 		t.Setenv("SWEEP_FAIL_DIR", outer)
 		got := local.State(filepath.Join(outer, "app", "node_modules"))
 		if got != safety.Unknown {
@@ -644,7 +645,7 @@ func main() {
 		listing := false
 		args := os.Args[1:]
 		for i, arg := range args {
-			if arg == "-C" && i+1 < len(args) && args[i+1] == failDir {
+			if arg == "-C" && i+1 < len(args) && sameDir(args[i+1], failDir) {
 				inDir = true
 			}
 			if arg == "ls-files" {
@@ -673,6 +674,21 @@ func main() {
 		os.Exit(exit.ExitCode())
 	}
 	os.Exit(1)
+}
+
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 `
 	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
