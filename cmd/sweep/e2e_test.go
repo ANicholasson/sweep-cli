@@ -682,7 +682,7 @@ func TestCopyFixtureRewritesALinkIntoTheCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(src, "through")
-	if err := os.Symlink(inside, link); err != nil {
+	if err := makeJunction(link, inside); err != nil {
 		t.Fatal(err)
 	}
 	if err := copyFixture(src, dst); err != nil {
@@ -692,6 +692,7 @@ func TestCopyFixtureRewritesALinkIntoTheCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got = junctionDOS(got)
 	if !filepath.IsAbs(got) {
 		got = filepath.Join(dst, got)
 	}
