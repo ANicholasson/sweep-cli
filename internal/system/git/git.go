@@ -228,7 +228,7 @@ func (l Local) reposOnSpelling(path string, seen map[string]bool) (bool, bool) {
 			return false, false
 		}
 		if holds {
-			id, ok := l.gitDir(parent)
+			id, ok := l.answeredFrom(parent)
 			if !ok {
 				return false, false
 			}
@@ -261,7 +261,7 @@ func (l Local) reposFrom(dir, path string, seen map[string]bool) (bool, bool) {
 			return false, false
 		}
 		if holds {
-			id, ok := l.gitDir(dir)
+			id, ok := l.answeredFrom(dir)
 			if !ok {
 				return false, false
 			}
@@ -304,6 +304,22 @@ func (l Local) toplevel(dir string) (string, bool) {
 		return "", false
 	}
 	return filepath.Clean(top), true
+}
+
+// answeredFrom is the git directory git used for dir. Git skips a .git it
+// cannot read and answers from a repository above it. That skip is not an
+// answer: a containing repository whose .git git did not use leaves the
+// question unanswered, even when a readable repository sits higher up.
+func (l Local) answeredFrom(dir string) (string, bool) {
+	id, ok := l.gitDir(dir)
+	if !ok {
+		return "", false
+	}
+	here, err := gitEntryDir(dir)
+	if err != nil || (here != id && !samePath(here, id)) {
+		return "", false
+	}
+	return id, true
 }
 
 // gitDir is the git directory of the repository at dir. Two repositories

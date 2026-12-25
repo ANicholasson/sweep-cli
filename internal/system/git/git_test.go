@@ -537,6 +537,83 @@ func TestRelWithinFoldsCase(t *testing.T) {
 	}
 }
 
+func TestASkippedContainingRepositoryStaysUnknown(t *testing.T) {
+	top := t.TempDir()
+	modules := filepath.Join(top, "outer", "middle", "inner", "node_modules")
+	if err := os.MkdirAll(filepath.Join(modules, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(modules, "x", "a.js")
+	if err := os.WriteFile(kept, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, "outer", "readme"), []byte("o\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(top, "outer")
+	middle := filepath.Join(outer, "middle")
+	inner := filepath.Join(middle, "inner")
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "--", "readme")
+	git(t, outer, "commit", "-q", "-m", "outer")
+	git(t, middle, "init", "-q", "-b", "main")
+	git(t, middle, "add", "-f", "inner")
+	git(t, middle, "commit", "-q", "-m", "middle")
+	git(t, inner, "init", "-q", "-b", "main")
+	listed, err := exec.Command("git", "-C", middle, "--no-optional-locks", "ls-files").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(listed), "inner/node_modules/x/a.js") {
+		t.Fatalf("the containing repository lists %q, want the tracked file", listed)
+	}
+
+	t.Run("HEAD is garbage", func(t *testing.T) {
+		head := filepath.Join(middle, ".git", "HEAD")
+		saved, err := os.ReadFile(head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(head, []byte("garbage\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.WriteFile(head, saved, 0o644)
+		})
+		probe := exec.Command("git", "-C", middle, "rev-parse", "--path-format=absolute", "--git-dir")
+		out, err := probe.Output()
+		if err != nil {
+			t.Fatalf("git rev-parse: %v", err)
+		}
+		gotDir := strings.TrimSpace(string(out))
+		wantDir := filepath.Join(outer, ".git")
+		gotInfo, err1 := os.Stat(gotDir)
+		wantInfo, err2 := os.Stat(wantDir)
+		if err1 != nil || err2 != nil || !os.SameFile(gotInfo, wantInfo) {
+			t.Fatalf("git answers from %s, want the repository above", gotDir)
+		}
+		if got := (Local{}).State(modules); got != safety.Unknown {
+			t.Errorf("State = %v, want Unknown", got)
+		}
+	})
+
+	t.Run("the git directory cannot be read", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("only an account that is not root can be refused a directory by its mode")
+		}
+		gitDir := filepath.Join(middle, ".git")
+		if err := os.Chmod(gitDir, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.Chmod(gitDir, 0o755)
+		})
+		if got := (Local{}).State(modules); got != safety.Unknown {
+			t.Errorf("State = %v, want Unknown", got)
+		}
+	})
+}
+
 func TestASkippedRepositoryStaysUnknownWhenAnOuterOneTracksThePath(t *testing.T) {
 	top := t.TempDir()
 	modules := filepath.Join(top, "outer", "app", "node_modules")
