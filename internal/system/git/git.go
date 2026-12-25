@@ -339,21 +339,29 @@ func (l Local) anyListed(repo string, rels []string) (bool, bool) {
 }
 
 func (l Local) listed(repo, rel string) (bool, bool) {
-	var out []byte
-	var err error
-	if rel == "." {
-		out, err = l.git(repo, "ls-files", "-z")
-	} else {
-		spec := ":(literal)" + rel
-		if foldCase() {
-			spec = ":(literal,icase)" + rel
-		}
-		out, err = l.git(repo, "ls-files", "-z", "--", spec)
-	}
-	if err != nil {
+	idx, ok := l.repoIndex(repo)
+	if !ok {
 		return false, false
 	}
-	return len(bytes.Trim(out, "\x00")) != 0, true
+	return idx.lists(rel), true
+}
+
+// lists reports whether the cached index names rel, or a file beneath it.
+// The listing is the one ls-files printed. On macOS and Windows a name that
+// differs only in case is the same name.
+func (idx *indexedRepo) lists(rel string) bool {
+	if rel == "." {
+		return len(idx.files) != 0
+	}
+	return idx.names[indexKey(rel)]
+}
+
+func indexKey(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	if foldCase() {
+		return strings.ToLower(name)
+	}
+	return name
 }
 
 func relUnder(top, path string) (rels []string, inside, ok bool) {
@@ -529,13 +537,18 @@ type indexedDir struct {
 	rel  string
 }
 
-// indexedRepo is the directories named in one repository's index. err is
-// set when the listing could not be read. The work tree is not walked:
-// untracked dependency directories are not in the index. fresh is the index
-// file this listing was read from. A later read with a different file is a
-// new listing, so a Clean does not reuse the names a Scan already read.
+// indexedRepo is one repository's index listing. files are the names
+// ls-files printed. names holds those files and every directory above
+// them, so a later question does not run git again. dirs are those
+// directories with the identity Stat reached. err is set when the listing
+// could not be read. The work tree is not walked: untracked dependency
+// directories are not in the index. fresh is the index file this listing
+// was read from. A later read with a different file is a new listing, so a
+// Clean does not reuse the names a Scan already read.
 type indexedRepo struct {
 	dirs  []indexedDir
+	files []string
+	names map[string]bool
 	err   error
 	fresh indexFreshness
 }
@@ -681,16 +694,22 @@ func (l Local) readRepoIndex(repo string) *indexedRepo {
 		return &indexedRepo{err: err}
 	}
 	var dirs []indexedDir
+	var files []string
+	names := map[string]bool{}
 	seen := map[string]bool{}
 	for _, rec := range bytes.Split(out, []byte{0}) {
 		if len(rec) == 0 {
 			continue
 		}
-		prefixes, err := dirPrefixes(repo, string(rec))
+		name := string(rec)
+		files = append(files, name)
+		names[indexKey(name)] = true
+		prefixes, err := dirPrefixes(repo, name)
 		if err != nil {
 			return &indexedRepo{err: err}
 		}
 		for _, d := range prefixes {
+			names[indexKey(d.rel)] = true
 			if seen[d.rel] {
 				continue
 			}
@@ -698,7 +717,7 @@ func (l Local) readRepoIndex(repo string) *indexedRepo {
 			dirs = append(dirs, d)
 		}
 	}
-	return &indexedRepo{dirs: dirs}
+	return &indexedRepo{dirs: dirs, files: files, names: names}
 }
 
 // dirPrefixes is each directory along an index path. Stat follows a junction,

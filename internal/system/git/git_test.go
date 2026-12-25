@@ -579,9 +579,9 @@ func TestAFailedGitQuestionIsUnknown(t *testing.T) {
 		git(t, outer, "add", "-f", "app")
 		git(t, outer, "commit", "-q", "-m", "Track")
 		git(t, filepath.Join(outer, "app"), "init", "-q", "-b", "main")
-		// :(literal,icase) is the case-folded form. The closing paren of
-		// :(literal) is not a prefix of that form.
-		t.Setenv("SWEEP_FAIL_ARG", ":(literal")
+		// The nearest listing is empty. The outer listing is the question
+		// that fails.
+		t.Setenv("SWEEP_FAIL_DIR", outer)
 		got := local.State(filepath.Join(outer, "app", "node_modules"))
 		if got != safety.Unknown {
 			t.Errorf("State = %v, want Unknown", got)
@@ -605,6 +605,24 @@ func main() {
 	fail := os.Getenv("SWEEP_FAIL_ARG")
 	for _, arg := range os.Args[1:] {
 		if fail != "" && strings.HasPrefix(arg, fail) {
+			os.Stderr.WriteString("fail\n")
+			os.Exit(1)
+		}
+	}
+	failDir := os.Getenv("SWEEP_FAIL_DIR")
+	if failDir != "" {
+		inDir := false
+		listing := false
+		args := os.Args[1:]
+		for i, arg := range args {
+			if arg == "-C" && i+1 < len(args) && args[i+1] == failDir {
+				inDir = true
+			}
+			if arg == "ls-files" {
+				listing = true
+			}
+		}
+		if inDir && listing {
 			os.Stderr.WriteString("fail\n")
 			os.Exit(1)
 		}

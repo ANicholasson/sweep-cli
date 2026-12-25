@@ -73,6 +73,7 @@ func adapterReads() [][]string {
 	return [][]string{
 		{"ls-files", "-z", "--", ":(literal)src.txt"},
 		{"ls-files", "-z"},
+		{"rev-parse", "--path-format=absolute", "--git-path", "index"},
 		{"rev-parse", "--show-toplevel"},
 		{"rev-parse", "--path-format=absolute", "--show-toplevel"},
 		{"rev-parse", "--path-format=absolute", "--git-dir"},
@@ -97,6 +98,13 @@ func driveReads(t *testing.T, bin string) {
 	}
 	if local.State(repo) != safety.Tracked {
 		t.Fatal("the repository is not tracked")
+	}
+	untracked := filepath.Join(repo, "scratch")
+	if err := os.Mkdir(untracked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if local.State(untracked) != safety.Untracked {
+		t.Fatal("an untracked directory is not untracked")
 	}
 	if !local.Reclaimable(kept) {
 		t.Fatal("kept is not reclaimable")
