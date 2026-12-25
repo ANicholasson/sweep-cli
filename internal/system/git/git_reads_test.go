@@ -73,6 +73,7 @@ func adapterReads() [][]string {
 	return [][]string{
 		{"ls-files", "-z", "--", ":(literal)src.txt"},
 		{"ls-files", "-z"},
+		{"ls-files", "-z", "--full-name"},
 		{"rev-parse", "--path-format=absolute", "--git-path", "index"},
 		{"rev-parse", "--show-toplevel"},
 		{"rev-parse", "--path-format=absolute", "--show-toplevel"},

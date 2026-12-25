@@ -81,7 +81,7 @@ func (l Local) fileState(path string) safety.State {
 	if len(bytes.Trim(out, "\x00")) != 0 {
 		return safety.Tracked
 	}
-	state := l.beyondNearest(top, path)
+	state := l.beyondNearest(dir, top, path)
 	if state == safety.Untracked && name == ".git" {
 		return safety.Unknown
 	}
@@ -137,7 +137,7 @@ func (l Local) askNearest(path string) (safety.State, string, bool) {
 	// even when the listing already showed a file, and a failure of that
 	// question is Unknown.
 	if foldCase() || !listed {
-		hit, ok := l.tracks(top, path)
+		hit, ok := l.tracks(path, top, path)
 		if !ok {
 			return safety.Unknown, top, false
 		}
@@ -152,8 +152,8 @@ func (l Local) askNearest(path string) (safety.State, string, bool) {
 // beyondNearest asks the questions the nearest listing left open: a case
 // difference on macOS and Windows, and every repository above the one that
 // answered. A failed question is Unknown.
-func (l Local) beyondNearest(top, path string) safety.State {
-	folded, ok := l.caseTracked(top, path)
+func (l Local) beyondNearest(from, top, path string) safety.State {
+	folded, ok := l.caseTracked(from, top, path)
 	if !ok {
 		return safety.Unknown
 	}
@@ -176,11 +176,11 @@ func (l Local) beyondNearest(top, path string) safety.State {
 // apart, so this question is only for macOS and Windows. Another name of
 // the same directory, such as a bind mount, is asked from tracks on every
 // system.
-func (l Local) caseTracked(top, path string) (bool, bool) {
+func (l Local) caseTracked(from, top, path string) (bool, bool) {
 	if !foldCase() {
 		return false, true
 	}
-	return l.tracks(top, path)
+	return l.tracks(from, top, path)
 }
 
 // reposAbove reports whether a repository above top, or above the caller's
@@ -238,7 +238,7 @@ func (l Local) reposOnSpelling(path string, seen map[string]bool) (bool, bool) {
 				if !ok {
 					return false, false
 				}
-				tracked, ok := l.tracks(root, path)
+				tracked, ok := l.tracks(parent, root, path)
 				if !ok {
 					return false, false
 				}
@@ -271,7 +271,7 @@ func (l Local) reposFrom(dir, path string, seen map[string]bool) (bool, bool) {
 				if !ok {
 					return false, false
 				}
-				tracked, ok := l.tracks(root, path)
+				tracked, ok := l.tracks(dir, root, path)
 				if !ok {
 					return false, false
 				}
@@ -328,8 +328,44 @@ func (l Local) gitDir(dir string) (string, bool) {
 	return filepath.Clean(id), true
 }
 
-func (l Local) tracks(repo, path string) (bool, bool) {
-	rels, inside, ok := relUnder(repo, path)
+// repoHome is the directory that holds the .git entry of the repository git
+// finds from from. git -C of that directory reads this repository's index
+// and prints names relative to it. A work tree shared with another
+// repository is not that directory.
+func repoHome(from, id string) (string, bool) {
+	if regularFile(from) {
+		from = filepath.Dir(from)
+	}
+	dir, err := evalOpened(from)
+	if err != nil {
+		return "", false
+	}
+	dir = filepath.Clean(dir)
+	for {
+		holds, unreadable := gitEntry(dir)
+		if unreadable {
+			return "", false
+		}
+		if holds {
+			here, err := gitEntryDir(dir)
+			if err == nil && (here == id || samePath(here, id)) {
+				return dir, true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+// tracks reports whether the repository git finds from `from` tracks a file
+// beneath path. top is that repository's work tree. from is a directory git
+// answers from for this repository: two repositories can share one work
+// tree, and git -C of that work tree would read the other index.
+func (l Local) tracks(from, top, path string) (bool, bool) {
+	rels, inside, ok := relUnder(top, path)
 	if !ok {
 		return false, false
 	}
@@ -340,28 +376,28 @@ func (l Local) tracks(repo, path string) (bool, bool) {
 		return false, true
 	}
 	// One directory can have several names. The index may use any of them.
-	hit, ok := l.anyListed(repo, rels)
+	hit, ok := l.anyListed(from, top, rels)
 	if !ok || hit {
 		return hit, ok
 	}
-	more, in, ok := l.indexNames(repo, path, rels)
+	more, in, ok := l.indexNames(from, top, path, rels)
 	if !ok {
 		return false, false
 	}
 	if !in {
 		return false, true
 	}
-	return l.anyListed(repo, more)
+	return l.anyListed(from, top, more)
 }
 
-func (l Local) anyListed(repo string, rels []string) (bool, bool) {
+func (l Local) anyListed(from, top string, rels []string) (bool, bool) {
 	seen := map[string]bool{}
 	for _, rel := range rels {
 		if seen[rel] {
 			continue
 		}
 		seen[rel] = true
-		hit, ok := l.listed(repo, rel)
+		hit, ok := l.listed(from, top, rel)
 		if !ok {
 			return false, false
 		}
@@ -372,8 +408,8 @@ func (l Local) anyListed(repo string, rels []string) (bool, bool) {
 	return false, true
 }
 
-func (l Local) listed(repo, rel string) (bool, bool) {
-	idx, ok := l.repoIndex(repo)
+func (l Local) listed(from, top, rel string) (bool, bool) {
+	idx, ok := l.repoIndex(from, top)
 	if !ok {
 		return false, false
 	}
@@ -609,8 +645,8 @@ var indexedRepos sync.Map
 // were not already asked. Names come from the index. A symlink is not one
 // of them, and a broken symlink does not fail the read. A failed listing is
 // not an answer.
-func (l Local) indexNames(repo, path string, asked []string) ([]string, bool, bool) {
-	idx, ok := l.repoIndex(repo)
+func (l Local) indexNames(from, top, path string, asked []string) ([]string, bool, bool) {
+	idx, ok := l.repoIndex(from, top)
 	if !ok {
 		return nil, false, false
 	}
@@ -669,13 +705,17 @@ func (l Local) indexNames(repo, path string, asked []string) ([]string, bool, bo
 	return found, true, true
 }
 
-func (l Local) repoIndex(repo string) (*indexedRepo, bool) {
-	key := l.Bin + "\x00" + filepath.Clean(repo)
+func (l Local) repoIndex(from, top string) (*indexedRepo, bool) {
+	id, ok := l.gitDir(from)
+	if !ok {
+		return nil, false
+	}
+	key := l.Bin + "\x00" + id
 	var remembered string
 	if v, ok := indexedRepos.Load(key); ok {
 		remembered = v.(*indexedRepo).fresh.path
 	}
-	fresh, ok := l.indexFreshness(repo, remembered)
+	fresh, ok := l.indexFreshness(from, remembered)
 	if !ok {
 		return nil, false
 	}
@@ -685,7 +725,7 @@ func (l Local) repoIndex(repo string) (*indexedRepo, bool) {
 			return got, true
 		}
 	}
-	built := l.readRepoIndex(repo)
+	built := l.readRepoIndex(from, id, top)
 	if built.err != nil {
 		return nil, false
 	}
@@ -694,13 +734,13 @@ func (l Local) repoIndex(repo string) (*indexedRepo, bool) {
 	return built, true
 }
 
-// indexFreshness is the index file of repo. remembered is a path already
-// known for it. A missing remembered path is resolved again. A failure to
-// learn which file it is is not an answer.
-func (l Local) indexFreshness(repo, remembered string) (indexFreshness, bool) {
+// indexFreshness is the index file of the repository git finds from from.
+// remembered is a path already known for it. A missing remembered path is
+// resolved again. A failure to learn which file it is is not an answer.
+func (l Local) indexFreshness(from, remembered string) (indexFreshness, bool) {
 	path := remembered
 	if path == "" {
-		out, err := l.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		out, err := l.git(from, "rev-parse", "--path-format=absolute", "--git-path", "index")
 		if err != nil {
 			return indexFreshness{}, false
 		}
@@ -712,7 +752,7 @@ func (l Local) indexFreshness(repo, remembered string) (indexFreshness, bool) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if remembered != "" && errors.Is(err, os.ErrNotExist) {
-			return l.indexFreshness(repo, "")
+			return l.indexFreshness(from, "")
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return indexFreshness{path: path}, true
@@ -722,8 +762,12 @@ func (l Local) indexFreshness(repo, remembered string) (indexFreshness, bool) {
 	return indexFreshness{path: path, mod: info.ModTime(), size: info.Size(), exists: true}, true
 }
 
-func (l Local) readRepoIndex(repo string) *indexedRepo {
-	out, err := l.git(repo, "ls-files", "-z")
+func (l Local) readRepoIndex(from, id, top string) *indexedRepo {
+	home, ok := repoHome(from, id)
+	if !ok {
+		return &indexedRepo{err: errors.New("git: home")}
+	}
+	out, err := l.git(home, "ls-files", "-z", "--full-name")
 	if err != nil {
 		return &indexedRepo{err: err}
 	}
@@ -738,7 +782,7 @@ func (l Local) readRepoIndex(repo string) *indexedRepo {
 		name := string(rec)
 		files = append(files, name)
 		names[indexKey(name)] = true
-		prefixes, err := dirPrefixes(repo, name)
+		prefixes, err := dirPrefixes(top, name)
 		if err != nil {
 			return &indexedRepo{err: err}
 		}

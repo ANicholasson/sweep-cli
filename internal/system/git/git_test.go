@@ -278,7 +278,7 @@ func TestAnUnreadableTrackedPathIsNotAnAnswer(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(sealed, 0o755) })
 
-	_, _, ok := (Local{}).indexNames(root, visible, nil)
+	_, _, ok := (Local{}).indexNames(root, root, visible, nil)
 	if ok {
 		t.Fatal("an unreadable tracked path was an answer")
 	}
@@ -294,12 +294,12 @@ func TestTheIndexIsReadAgainAfterItChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(t, root, "init", "-q", "-b", "main")
-	if _, in, ok := (Local{}).indexNames(root, modules, nil); !ok || in {
+	if _, in, ok := (Local{}).indexNames(root, root, modules, nil); !ok || in {
 		t.Fatalf("before the file is tracked: in = %v, ok = %v", in, ok)
 	}
 	git(t, root, "add", "--", "real/node_modules/a.js")
 	git(t, root, "commit", "-q", "-m", "Track")
-	if _, in, ok := (Local{}).indexNames(root, modules, nil); !ok || !in {
+	if _, in, ok := (Local{}).indexNames(root, root, modules, nil); !ok || !in {
 		t.Fatalf("after the file is tracked: in = %v, ok = %v, want the new name", in, ok)
 	}
 }
@@ -396,7 +396,7 @@ func TestASymlinkIsNotAnotherNameOfTheDirectory(t *testing.T) {
 	if !ok || !inside || !slices.Contains(rels, "app") || slices.Contains(rels, "link") {
 		t.Fatalf("rels = %q, inside = %v, ok = %v, want app and not the symlink", rels, inside, ok)
 	}
-	hit, ok := (Local{}).anyListed(root, rels)
+	hit, ok := (Local{}).anyListed(root, root, rels)
 	if !ok || hit {
 		t.Fatalf("listed = %v, ok = %v, want the symlink not to mark the directory tracked", hit, ok)
 	}
@@ -436,7 +436,7 @@ func TestALaterNameStillCountsAsTracked(t *testing.T) {
 	git(t, repo, "init", "-q", "-b", "main")
 	git(t, repo, "add", "--", "app/node_modules/a.js")
 	git(t, repo, "commit", "-q", "-m", "Track")
-	hit, ok := (Local{}).anyListed(repo, []string{"link/node_modules", "app/node_modules"})
+	hit, ok := (Local{}).anyListed(repo, repo, []string{"link/node_modules", "app/node_modules"})
 	if !ok || !hit {
 		t.Fatalf("listed = %v, ok = %v, want the indexed name to count", hit, ok)
 	}
