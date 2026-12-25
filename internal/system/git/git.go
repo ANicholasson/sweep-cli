@@ -192,7 +192,11 @@ func (l Local) caseTracked(top, path string) (bool, bool) {
 func (l Local) reposAbove(top, path string) (bool, bool) {
 	seen := map[string]bool{}
 	if top != "" {
-		seen[filepath.Clean(top)] = true
+		id, ok := l.gitDir(path)
+		if !ok {
+			return false, false
+		}
+		seen[id] = true
 		hit, ok := l.reposFrom(filepath.Dir(filepath.Clean(top)), path, seen)
 		if !ok || hit {
 			return hit, ok
@@ -224,12 +228,16 @@ func (l Local) reposOnSpelling(path string, seen map[string]bool) (bool, bool) {
 			return false, false
 		}
 		if holds {
-			root, ok := l.toplevel(parent)
+			id, ok := l.gitDir(parent)
 			if !ok {
 				return false, false
 			}
-			if !seen[root] {
-				seen[root] = true
+			if !seen[id] {
+				seen[id] = true
+				root, ok := l.toplevel(parent)
+				if !ok {
+					return false, false
+				}
 				tracked, ok := l.tracks(root, path)
 				if !ok {
 					return false, false
@@ -253,12 +261,16 @@ func (l Local) reposFrom(dir, path string, seen map[string]bool) (bool, bool) {
 			return false, false
 		}
 		if holds {
-			root, ok := l.toplevel(dir)
+			id, ok := l.gitDir(dir)
 			if !ok {
 				return false, false
 			}
-			if !seen[root] {
-				seen[root] = true
+			if !seen[id] {
+				seen[id] = true
+				root, ok := l.toplevel(dir)
+				if !ok {
+					return false, false
+				}
 				tracked, ok := l.tracks(root, path)
 				if !ok {
 					return false, false
@@ -292,6 +304,28 @@ func (l Local) toplevel(dir string) (string, bool) {
 		return "", false
 	}
 	return filepath.Clean(top), true
+}
+
+// gitDir is the git directory of the repository at dir. Two repositories
+// can share one work tree, so the work tree is not the identity. A failed
+// rev-parse is not an answer.
+func (l Local) gitDir(dir string) (string, bool) {
+	if regularFile(dir) {
+		dir = filepath.Dir(dir)
+	}
+	out, err := l.git(dir, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		return "", false
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" || strings.Contains(line, "\n") {
+		return "", false
+	}
+	id, err := evalOpened(line)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Clean(id), true
 }
 
 func (l Local) tracks(repo, path string) (bool, bool) {
@@ -796,14 +830,23 @@ func followedDir(p string, d fs.DirEntry) (os.FileInfo, bool, error) {
 	if info.Mode()&fs.ModeIrregular != 0 {
 		target, err := os.Readlink(p)
 		if err != nil {
-			return nil, false, nil
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, err
 		}
 		target = ntToDOS(target)
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(p), target)
 		}
 		followed, err := os.Stat(target)
-		if err != nil || !followed.IsDir() {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		if !followed.IsDir() {
 			return nil, false, nil
 		}
 		return followed, true, nil
@@ -999,8 +1042,9 @@ func (l Local) git(dir string, args ...string) ([]byte, error) {
 
 // workTree is the work tree git answered from, and whether a .git entry
 // below that work tree is one git did not use. Git skips a .git it cannot
-// read and answers from a repository above it. A failed rev-parse is not
-// an answer: ok is false, and the caller reports Unknown.
+// read and answers from a repository above it. The .git git answered from
+// is not skipped, even when core.worktree names another directory. A failed
+// rev-parse is not an answer: ok is false, and the caller reports Unknown.
 func (l Local) workTree(path string) (top string, skipped, ok bool) {
 	out, err := l.git(path, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -1009,6 +1053,10 @@ func (l Local) workTree(path string) (top string, skipped, ok bool) {
 	top, err = evalOpened(strings.TrimSpace(string(out)))
 	if err != nil {
 		return "", true, true
+	}
+	used, ok := l.gitDir(path)
+	if !ok {
+		return "", false, false
 	}
 	dir, err := evalOpened(path)
 	if err != nil {
@@ -1021,8 +1069,14 @@ func (l Local) workTree(path string) (top string, skipped, ok bool) {
 			return top, false, true
 		}
 		holds, unreadable := gitEntry(dir)
-		if unreadable || holds {
+		if unreadable {
 			return top, true, true
+		}
+		if holds {
+			here, err := gitEntryDir(dir)
+			if err != nil || (here != used && !samePath(here, used)) {
+				return top, true, true
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -1335,6 +1389,46 @@ func gitEntry(dir string) (present, unreadable bool) {
 		return false, false
 	}
 	return false, true
+}
+
+// gitEntryDir is the git directory the .git entry in dir names. It does not
+// ask git: git skips a .git it cannot read and would answer from a
+// repository above. A .git file is a worktree pointer. A failed read is
+// not an answer.
+func gitEntryDir(dir string) (string, error) {
+	p := filepath.Join(dir, ".git")
+	info, err := os.Lstat(p)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		opened, err := evalOpened(p)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Clean(opened), nil
+	}
+	body, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	line := strings.TrimSpace(string(body))
+	const prefix = "gitdir:"
+	if !strings.HasPrefix(line, prefix) {
+		return "", errors.New("git: gitdir")
+	}
+	target := strings.TrimSpace(line[len(prefix):])
+	if target == "" {
+		return "", errors.New("git: gitdir")
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	opened, err := evalOpened(target)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(opened), nil
 }
 
 // readArgs is the git configuration for a read. Automatic maintenance

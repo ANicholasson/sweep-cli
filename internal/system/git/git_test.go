@@ -166,6 +166,35 @@ func TestAnOuterRepositoryKeepsTheDirectory(t *testing.T) {
 	}
 }
 
+func TestASharedWorkTreeDoesNotHideTheOuterRepository(t *testing.T) {
+	top := t.TempDir()
+	outer := filepath.Join(top, "outer")
+	modules := filepath.Join(outer, "app", "node_modules")
+	kept := filepath.Join(modules, "x", "a.js")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outer, "app", "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, outer, "init", "-q", "-b", "main")
+	git(t, outer, "add", "-f", "app")
+	git(t, outer, "commit", "-q", "-m", "Track")
+	app := filepath.Join(outer, "app")
+	git(t, app, "init", "-q", "-b", "main")
+	git(t, app, "config", "core.worktree", outer)
+
+	if got := (Local{}).State(modules); got != safety.Tracked {
+		t.Errorf("State of the directory = %v, want Tracked", got)
+	}
+	if got := (Local{}).State(kept); got != safety.Tracked {
+		t.Errorf("State of the file = %v, want Tracked", got)
+	}
+}
+
 func TestAWorkTreeRootDifferentFromTheGitDirectoryIsTracked(t *testing.T) {
 	top := t.TempDir()
 	place := filepath.Join(top, "gitplace")
