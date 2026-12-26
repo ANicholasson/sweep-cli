@@ -172,6 +172,24 @@ func TestCappedBufferStopsAtTheCap(t *testing.T) {
 	}
 }
 
+func TestLocalReadsTheInstalledDockerOnce(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker is absent")
+	}
+	got := (Local{}).Data()
+	if _, ok := got.Size(); ok {
+		if got.Mark() != "reported only" {
+			t.Fatalf("mark = %q, want reported only", got.Mark())
+		}
+		return
+	}
+	switch got.Mark() {
+	case "docker is not running", "docker did not answer", "docker is missing":
+	default:
+		t.Fatalf("mark = %q, want why Docker data was not read", got.Mark())
+	}
+}
+
 func TestLocalWhenDockerIsMissing(t *testing.T) {
 	got := (Local{Bin: filepath.Join(t.TempDir(), "missing-docker")}).Data()
 	if _, ok := got.Size(); ok || got.Mark() != "docker is missing" {

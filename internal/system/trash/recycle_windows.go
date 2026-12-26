@@ -33,10 +33,12 @@ const (
 )
 
 var (
-	getVolumePathName = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
-	getDriveType      = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
-	setFileAttributes = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
-	shChangeNotify    = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
+	getVolumePathName                = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
+	getVolumeNameForVolumeMountPoint = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumeNameForVolumeMountPointW")
+	queryDosDevice                   = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryDosDeviceW")
+	getDriveType                     = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
+	setFileAttributes                = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
+	shChangeNotify                   = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
 )
 
 const (
@@ -187,7 +189,202 @@ func driveType(root string) (uintptr, error) {
 	return r, nil
 }
 
+// volumeOf is the mount point that holds path, with a trailing separator.
+// GetVolumePathName does not follow a junction or directory Link, so the
+// lookup follows those Links first. A subst drive is not a Link, so a
+// path spelled on that drive stays on its letter. On a subst drive
+// GetVolumePathName fails for a file at the drive root, and for a file in
+// a directory it returns that directory. Neither is a mount point, and
+// the Recycle Bin is at the drive root of the path it reported.
 func volumeOf(path string) (string, error) {
+	path = pathForVolume(path)
+	vol, err := reportedVolume(path)
+	if err == nil && mountPoint(vol) {
+		return preferDriveRoot(vol), nil
+	}
+	if err == nil {
+		// A folder under a volume GUID that is not a mount point belongs
+		// to that volume. A mounted folder was returned above.
+		if root := guidVolumeOfFolder(vol); root != "" {
+			return preferDriveRoot(root), nil
+		}
+		if drive := driveRoot(vol); drive != "" {
+			return drive, nil
+		}
+	}
+	if drive := driveRoot(path); drive != "" {
+		return drive, nil
+	}
+	if root := guidVolumeOfFolder(path); root != "" {
+		return preferDriveRoot(root), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%s has no volume", path)
+}
+
+// pathForVolume is the path whose volume holds the file. A junction or
+// directory Link is followed, even when the drive letter stays the same.
+// The Link target keeps the drive letter it names, so a Link onto a subst
+// drive stays on that drive and a Link onto the host directory behind it
+// stays on the host volume. A Link whose target is a folder under a volume
+// GUID is followed. A volume mount point, which names the volume root, is
+// left in place.
+func pathForVolume(path string) string {
+	walked, ok := followDirLinks(path)
+	if !ok {
+		return path
+	}
+	return walked
+}
+
+const (
+	fsctlGetReparsePoint = 0x000900A8
+	reparseMountPoint    = 0xA0000003
+	reparseSymlink       = 0xA000000C
+	maxReparse           = 16 * 1024
+	maxLinkHops          = 32
+)
+
+// followDirLinks replaces each junction or directory Link in path with
+// the target that Link names. A subst drive is a drive letter, not a
+// Link, so the letter stays.
+func followDirLinks(path string) (string, bool) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	abs = filepath.Clean(abs)
+	for range maxLinkHops {
+		next, changed := followOneLink(abs)
+		if !changed {
+			return abs, true
+		}
+		abs = next
+	}
+	return "", false
+}
+
+func followOneLink(path string) (string, bool) {
+	vol := filepath.VolumeName(path)
+	if vol == "" {
+		return path, false
+	}
+	rest := strings.TrimPrefix(path[len(vol):], `\`)
+	if rest == "" {
+		return path, false
+	}
+	parts := strings.Split(rest, `\`)
+	cur := strings.TrimRight(vol, `\`) + `\`
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		target, ok := dirLinkTarget(cur)
+		if !ok {
+			continue
+		}
+		next := target
+		if i+1 < len(parts) {
+			next = filepath.Join(append([]string{target}, parts[i+1:]...)...)
+		}
+		return filepath.Clean(next), true
+	}
+	return path, false
+}
+
+// dirLinkTarget is the directory a junction or directory Link names.
+// A volume mount point names the volume root, and that mount stays the
+// path. A Link that names a folder under a volume GUID is followed.
+func dirLinkTarget(path string) (string, bool) {
+	p, err := syscall.UTF16PtrFromString(long(path))
+	if err != nil {
+		return "", false
+	}
+	attr, err := syscall.GetFileAttributes(p)
+	if err != nil || attr&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return "", false
+	}
+	h, err := syscall.CreateFile(p, fileReadAttributes, shareAll, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	buf := make([]byte, maxReparse)
+	var n uint32
+	if err := syscall.DeviceIoControl(h, fsctlGetReparsePoint, nil, 0, &buf[0], uint32(len(buf)), &n, nil); err != nil {
+		return "", false
+	}
+	target, ok := reparseTarget(buf[:n])
+	if !ok || volumeRoot(target) {
+		return "", false
+	}
+	target = guidPath(target)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), true
+}
+
+func reparseTarget(buf []byte) (string, bool) {
+	if len(buf) < 16 {
+		return "", false
+	}
+	tag := binary.LittleEndian.Uint32(buf[0:4])
+	pathAt := 16
+	switch tag {
+	case reparseMountPoint:
+	case reparseSymlink:
+		if len(buf) < 20 {
+			return "", false
+		}
+		pathAt = 20
+	default:
+		return "", false
+	}
+	off := int(binary.LittleEndian.Uint16(buf[8:10]))
+	n := int(binary.LittleEndian.Uint16(buf[10:12]))
+	if n < 2 || pathAt+off+n > len(buf) || n%2 != 0 {
+		return "", false
+	}
+	chars := make([]uint16, n/2)
+	for i := range chars {
+		chars[i] = binary.LittleEndian.Uint16(buf[pathAt+off+i*2:])
+	}
+	target := syscall.UTF16ToString(chars)
+	target = strings.TrimPrefix(target, `\??\`)
+	if strings.HasPrefix(strings.ToUpper(target), `UNC\`) {
+		target = `\\` + target[4:]
+	}
+	if target == "" {
+		return "", false
+	}
+	return target, true
+}
+
+// volumeRoot reports whether target names a volume itself. A volume mount
+// point does that. A folder under the volume GUID is a longer path.
+func volumeRoot(target string) bool {
+	target = strings.TrimPrefix(target, `\\?\`)
+	target = strings.TrimRight(target, `\`)
+	if !strings.HasPrefix(strings.ToLower(target), `volume{`) {
+		return false
+	}
+	return !strings.Contains(target, `\`)
+}
+
+// guidPath keeps the prefix GetVolumePathName needs for a volume GUID.
+func guidPath(target string) string {
+	trimmed := strings.TrimPrefix(target, `\\?\`)
+	if strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		return `\\?\` + trimmed
+	}
+	return target
+}
+
+func reportedVolume(path string) (string, error) {
 	vol, err := volumePath(path)
 	if err != nil {
 		vol, err = volumePath(filepath.Dir(path))
@@ -195,14 +392,162 @@ func volumeOf(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	vol = stripExtended(vol)
+	vol = volumeMountPath(vol)
 	if vol == "" {
 		return "", fmt.Errorf("%s has no volume", path)
+	}
+	return vol, nil
+}
+
+// volumeMountPath is the form mountPoint can read. A volume GUID keeps
+// the \\?\ prefix. Stripping that prefix makes a mounted folder look like
+// an ordinary directory, and the parent volume is chosen instead.
+func volumeMountPath(vol string) string {
+	if vol == "" {
+		return ""
+	}
+	trimmed := stripExtended(vol)
+	if strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		vol = `\\?\` + trimmed
+	} else {
+		vol = trimmed
 	}
 	if !strings.HasSuffix(vol, `\`) {
 		vol += `\`
 	}
-	return vol, nil
+	return vol
+}
+
+// driveRoot is the drive or share that path lives on, with a trailing separator.
+func driveRoot(path string) string {
+	if root := guidRoot(path); root != "" {
+		return root
+	}
+	vol := filepath.VolumeName(stripExtended(path))
+	if vol == "" {
+		return ""
+	}
+	if strings.HasPrefix(vol, `\\`) {
+		if strings.HasSuffix(vol, `\`) {
+			return vol
+		}
+		return vol + `\`
+	}
+	return strings.TrimRight(vol, `\`) + `\`
+}
+
+// guidRoot is the volume root of a path spelled with a volume GUID. A
+// folder under that GUID is not rewritten here: volumeOf asks mountPoint
+// first, and a mounted folder stays the mounted volume.
+func guidVolumeOfFolder(path string) string {
+	path = volumeMountPath(path)
+	trimmed := strings.TrimPrefix(path, `\\?\`)
+	if !strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		return ""
+	}
+	if mountPoint(path) {
+		return path
+	}
+	name, _, _ := strings.Cut(trimmed, `\`)
+	if name == "" {
+		return ""
+	}
+	return `\\?\` + name + `\`
+}
+
+// preferDriveRoot returns the drive letter of a volume GUID root when that
+// volume has a letter that is not a subst drive. A folder mount stays the
+// mount path. A path spelled on a subst drive never reaches this, because
+// that path keeps its letter.
+func preferDriveRoot(vol string) string {
+	vol = volumeMountPath(vol)
+	if !volumeRoot(vol) {
+		return vol
+	}
+	for letter := byte('A'); letter <= 'Z'; letter++ {
+		root := string(letter) + `:\`
+		if !strings.EqualFold(volumeGUIDOf(root), vol) {
+			continue
+		}
+		if substLetter(string(letter) + ":") {
+			continue
+		}
+		return root
+	}
+	return vol
+}
+
+func volumeGUIDOf(root string) string {
+	p, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, 128)
+	r, _, _ := getVolumeNameForVolumeMountPoint.Call(
+		uintptr(unsafe.Pointer(p)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if r == 0 {
+		return ""
+	}
+	name := syscall.UTF16ToString(buf)
+	if name != "" && !strings.HasSuffix(name, `\`) {
+		name += `\`
+	}
+	return name
+}
+
+func substLetter(letter string) bool {
+	target := dosTarget(letter)
+	return len(target) >= 2 && target[1] == ':'
+}
+
+func dosTarget(letter string) string {
+	p, err := syscall.UTF16PtrFromString(letter)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, 1024)
+	n, _, _ := queryDosDevice.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	target := syscall.UTF16ToString(buf)
+	target = strings.TrimPrefix(target, `\??\`)
+	return strings.TrimRight(target, `\`)
+}
+
+func guidRoot(path string) string {
+	path = strings.TrimPrefix(path, `\\?\`)
+	if !strings.HasPrefix(strings.ToLower(path), `volume{`) {
+		return ""
+	}
+	name, rest, _ := strings.Cut(path, `\`)
+	if name == "" {
+		return ""
+	}
+	if strings.TrimRight(rest, `\`) != "" {
+		return ""
+	}
+	return `\\?\` + name + `\`
+}
+
+// mountPoint reports whether vol is a volume mount point. vol has a
+// trailing separator, which the call requires.
+func mountPoint(vol string) bool {
+	vol = volumeMountPath(vol)
+	p, err := syscall.UTF16PtrFromString(long(vol))
+	if err != nil {
+		return false
+	}
+	buf := make([]uint16, 128)
+	r, _, _ := getVolumeNameForVolumeMountPoint.Call(
+		uintptr(unsafe.Pointer(p)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	return r != 0
 }
 
 func volumePath(path string) (string, error) {

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ANicholasson/sweep-cli/internal/sweeptest"
 )
 
 type binaries struct {
@@ -25,9 +27,13 @@ type binaries struct {
 	// data is the directory XDG_DATA_HOME points at, so a Clean's trash is
 	// there and never in the machine's own trash. Empty uses a fresh
 	// temporary directory. omitData leaves XDG_DATA_HOME unset, so Windows
-	// uses the Recycle Bin. A test that sets omitData restores what it moves.
+	// uses the Recycle Bin of the volume that holds the path.
 	data     string
 	omitData bool
+	// omitHome leaves the home directory unset. The configuration, cache
+	// and data directories are still set. On macOS the configuration
+	// directory is the home directory, so a test does not set this there.
+	omitHome bool
 	// pwd is the PWD a shell would export for the working directory. Empty
 	// leaves the environment's PWD. Set it when that directory is reached
 	// through a Link and the Plan should keep that spelling.
@@ -60,6 +66,11 @@ type answerKey struct {
 func (b binaries) buildFixture(t *testing.T) (string, answerKey) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "fixture")
+	return dir, b.readFixture(t, dir)
+}
+
+func (b binaries) readFixture(t *testing.T, dir string) answerKey {
+	t.Helper()
 	command(t, b.fixture, dir)
 	data, err := os.ReadFile(filepath.Join(dir, "answer-key.json"))
 	if err != nil {
@@ -72,7 +83,7 @@ func (b binaries) buildFixture(t *testing.T) (string, answerKey) {
 	if key.Version != 1 {
 		t.Fatalf("the Answer key is version %d, and these tests read version 1", key.Version)
 	}
-	return dir, key
+	return key
 }
 
 type ran struct {
@@ -263,17 +274,68 @@ func (b binaries) commandEnv(t *testing.T) []string {
 		ensureDarwinHome(t, dataHome)
 	}
 	home := b.home
-	if home == "" {
+	if home == "" && !b.omitHome {
 		home = configHome
 	}
 	env := pointUserDirs(os.Environ(), configHome, cacheHome, dataHome, home)
+	if b.omitHome {
+		env = without(env, "HOME", "USERPROFILE", "UserProfile", "HOMEDRIVE", "HomeDrive", "HOMEPATH", "HomePath")
+	}
 	if b.omitData {
 		env = without(env, "XDG_DATA_HOME")
 	}
 	if b.pwd != "" {
 		env = append(without(env, "PWD"), "PWD="+b.pwd)
 	}
-	return env
+	return prependPath(env, sweeptest.DockerStandIn(t))
+}
+
+func TestTheDockerStandInAnswersSystemDF(t *testing.T) {
+	dir := sweeptest.DockerStandIn(t)
+	name := "docker"
+	if runtime.GOOS == "windows" {
+		name = "docker.exe"
+	}
+	bin := filepath.Join(dir, name)
+	cmd := exec.Command(bin, "system", "df", "--format", "{{json .}}")
+	out, err := cmd.Output()
+	if err != nil || string(out) != sweeptest.DockerStandInOutput {
+		t.Fatalf("stdout = %q, %v", out, err)
+	}
+	bad := exec.Command(bin, "info")
+	if err := bad.Run(); err == nil {
+		t.Fatal("a command other than system df succeeded")
+	}
+	again := sweeptest.DockerStandIn(t)
+	second := exec.Command(filepath.Join(again, name), "system", "df", "--format", "{{json .}}")
+	out, err = second.Output()
+	if err != nil || string(out) != sweeptest.DockerStandInOutput {
+		t.Fatalf("second stand-in stdout = %q, %v", out, err)
+	}
+}
+
+// prependPath puts dirs at the front of PATH and drops every other spelling
+// of that variable, so a later entry cannot hide the first.
+func prependPath(env []string, dirs ...string) []string {
+	var kept, rest []string
+	for _, v := range env {
+		name, value, ok := strings.Cut(v, "=")
+		if ok && (name == "PATH" || name == "Path" || name == "path") {
+			if value != "" {
+				rest = append(rest, value)
+			}
+			continue
+		}
+		kept = append(kept, v)
+	}
+	var parts []string
+	for _, dir := range dirs {
+		if dir != "" {
+			parts = append(parts, dir)
+		}
+	}
+	parts = append(parts, rest...)
+	return append(kept, "PATH="+strings.Join(parts, string(os.PathListSeparator)))
 }
 
 // userHomes is the configuration directory and the cache directory for one

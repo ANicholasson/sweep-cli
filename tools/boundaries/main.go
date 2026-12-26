@@ -1,7 +1,8 @@
 // Command boundaries holds the package layout of
-// docs/adr/0001-hexagonal-packages-with-feature-folders.md. It reads every
-// Go file in the module, whatever operating system or build tag the file is
-// for, and exits non-zero when one of them breaks a boundary.
+// docs/adr/0001-hexagonal-packages-with-feature-folders.md, and it refuses
+// a test file that names sudo. It reads every Go file in the module,
+// whatever operating system or build tag the file is for, and exits
+// non-zero when one of them breaks a boundary.
 //
 // Run it from the module root:
 //
