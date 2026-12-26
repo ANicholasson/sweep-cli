@@ -592,15 +592,28 @@ func TestAMountedFolderInGUIDFormKeepsTheMountedVolume(t *testing.T) {
 	if err := os.Mkdir(mount, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	volume := volumeGUIDName(t, filepath.VolumeName(dir)+`\`)
-	mountVolume(t, mount, volume)
-	real := filepath.Join(mount, "keep.txt")
+	rootFile := filepath.VolumeName(dir) + `\keep.txt`
+	before, beforeErr := os.ReadFile(rootFile)
+	mountOwnVolume(t, mount)
+	app := filepath.Join(mount, "app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(app, "keep.txt")
 	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	after, afterErr := os.ReadFile(rootFile)
+	if beforeErr != nil {
+		if afterErr == nil {
+			t.Fatalf("the test wrote %s", rootFile)
+		}
+	} else if afterErr != nil || string(after) != string(before) {
+		t.Fatalf("the test changed %s", rootFile)
+	}
 	link := filepath.Join(t.TempDir(), "via")
-	junctionTo(t, volume+`mnt`, link)
-	spelled := filepath.Join(link, "keep.txt")
+	junctionTo(t, volumeGUIDPath(t, mount), link)
+	spelled := filepath.Join(link, "app", "keep.txt")
 	got, err := volumeOf(spelled)
 	if err != nil {
 		t.Fatal(err)
@@ -621,32 +634,58 @@ func TestAMountedFolderInGUIDFormKeepsTheMountedVolume(t *testing.T) {
 	}
 }
 
-func mountVolume(t *testing.T, mount, volume string) {
+// mountOwnVolume mounts a volume this test created at mount. The volume
+// file stays in a directory from the testing package, so a write through
+// the mount does not land on the drive root.
+func mountOwnVolume(t *testing.T, mount string) {
 	t.Helper()
-	point := mount
-	if !strings.HasSuffix(point, `\`) {
-		point += `\`
-	}
-	p, err := syscall.UTF16PtrFromString(point)
-	if err != nil {
+	dir := t.TempDir()
+	vhd := filepath.Join(dir, "volume.vhdx")
+	script := filepath.Join(dir, "diskpart.txt")
+	body := "create vdisk file=\"" + vhd + "\" maximum=64\r\n" +
+		"select vdisk file=\"" + vhd + "\"\r\n" +
+		"attach vdisk\r\n" +
+		"create partition primary\r\n" +
+		"format fs=ntfs quick\r\n" +
+		"assign mount=\"" + mount + "\"\r\n"
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	v, err := syscall.UTF16PtrFromString(volume)
+	out, err := exec.Command("diskpart", "/s", script).CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
-	}
-	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("SetVolumeMountPointW")
-	r, _, callErr := proc.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(v)))
-	if r == 0 {
 		if os.Getenv("CI") == "" {
-			t.Skipf("SetVolumeMountPoint: %v", callErr)
+			t.Skipf("diskpart: %v: %s", err, out)
 		}
-		t.Fatal(callErr)
+		t.Fatalf("diskpart: %v: %s", err, out)
 	}
 	t.Cleanup(func() {
-		del := syscall.NewLazyDLL("kernel32.dll").NewProc("DeleteVolumeMountPointW")
-		_, _, _ = del.Call(uintptr(unsafe.Pointer(p)))
+		point := mount
+		if !strings.HasSuffix(point, `\`) {
+			point += `\`
+		}
+		if p, err := syscall.UTF16PtrFromString(point); err == nil {
+			del := syscall.NewLazyDLL("kernel32.dll").NewProc("DeleteVolumeMountPointW")
+			_, _, _ = del.Call(uintptr(unsafe.Pointer(p)))
+		}
+		detach := filepath.Join(dir, "detach.txt")
+		_ = os.WriteFile(detach, []byte("select vdisk file=\""+vhd+"\"\r\ndetach vdisk\r\n"), 0o644)
+		_ = exec.Command("diskpart", "/s", detach).Run()
 	})
+}
+
+func volumeGUIDPath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol := filepath.VolumeName(abs)
+	guid := volumeGUIDName(t, vol+`\`)
+	rest := strings.TrimPrefix(abs[len(vol):], `\`)
+	if rest == "" {
+		return guid
+	}
+	return guid + rest
 }
 
 func TestALinkToAFolderUnderAVolumeGUIDUsesThatVolume(t *testing.T) {
