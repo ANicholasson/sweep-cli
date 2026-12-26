@@ -506,6 +506,46 @@ func recycleInfo(t *testing.T, root string) []byte {
 	return data
 }
 
+func TestAMoveThroughALinkUsesTheTargetVolume(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	spelled := ownVolume(t)
+	target := ownVolume(t)
+	app := filepath.Join(target, "app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(app, "keep.txt")
+	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(spelled, "via")
+	linkTo(t, app, link)
+	src := filepath.Join(link, "keep.txt")
+	before := mustID(t, real)
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putBack(t, link, src)
+	if err := bin(t).Move(link, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(real); !os.IsNotExist(err) {
+		t.Fatalf("the file is still at %s: %v", real, err)
+	}
+	gotPath, _ := decodeRecycleRecord(t, recycleInfo(t, target), abs)
+	if gotPath != abs {
+		t.Fatalf("record path = %q, want %s", gotPath, abs)
+	}
+	if err := bin(t).Restore(link, src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(real)
+	if err != nil || string(got) != "keep\n" || mustID(t, real) != before {
+		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
 func TestAFileTheRecycleBinCannotTakeStays(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	dir := ownVolume(t)

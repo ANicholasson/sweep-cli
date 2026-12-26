@@ -189,13 +189,14 @@ func driveType(root string) (uintptr, error) {
 }
 
 // volumeOf is the mount point that holds path, with a trailing separator.
-// GetVolumePathName is that mount point on a real volume. On a subst drive
-// it fails for a file at the drive root, and for a file in a directory it
-// returns that directory. Neither is a mount point on the path's own drive,
-// and the Recycle Bin is at the drive root, so that root is the volume.
+// GetVolumePathName is that mount point on a real volume, including the
+// volume a junction or directory Link leads to. On a subst drive it fails
+// for a file at the drive root, and for a file in a directory it returns
+// that directory. Neither is a mount point, and the Recycle Bin is at the
+// drive root, so that root is the volume.
 func volumeOf(path string) (string, error) {
 	vol, err := reportedVolume(path)
-	if err == nil && mountPoint(vol) && sameDrive(vol, path) {
+	if err == nil && mountPoint(vol) {
 		return vol, nil
 	}
 	if drive := driveRoot(path); drive != "" {
@@ -238,10 +239,6 @@ func driveRoot(path string) string {
 		return vol + `\`
 	}
 	return strings.TrimRight(vol, `\`) + `\`
-}
-
-func sameDrive(vol, path string) bool {
-	return strings.EqualFold(filepath.VolumeName(stripExtended(vol)), filepath.VolumeName(stripExtended(path)))
 }
 
 // mountPoint reports whether vol is a volume mount point. vol has a
