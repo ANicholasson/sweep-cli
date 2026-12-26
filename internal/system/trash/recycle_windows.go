@@ -35,8 +35,6 @@ const (
 var (
 	getVolumePathName                = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
 	getVolumeNameForVolumeMountPoint = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumeNameForVolumeMountPointW")
-	getFinalPathNameByHandle         = syscall.NewLazyDLL("kernel32.dll").NewProc("GetFinalPathNameByHandleW")
-	queryDosDevice                   = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryDosDeviceW")
 	getDriveType                     = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
 	setFileAttributes                = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
 	shChangeNotify                   = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
@@ -192,12 +190,11 @@ func driveType(root string) (uintptr, error) {
 
 // volumeOf is the mount point that holds path, with a trailing separator.
 // GetVolumePathName does not follow a junction or directory Link, so the
-// lookup uses the final path when that path is on another drive. On a
-// subst drive GetVolumePathName fails for a file at the drive root, and
-// for a file in a directory it returns that directory. Neither is a mount
-// point, and the Recycle Bin is at the drive root of the path it reported,
-// so a Link onto a subst drive uses that drive and a Candidate spelled on
-// the subst drive uses the same root.
+// lookup follows those Links first. A subst drive is not a Link, so a
+// path spelled on that drive stays on its letter. On a subst drive
+// GetVolumePathName fails for a file at the drive root, and for a file in
+// a directory it returns that directory. Neither is a mount point, and
+// the Recycle Bin is at the drive root of the path it reported.
 func volumeOf(path string) (string, error) {
 	path = pathForVolume(path)
 	vol, err := reportedVolume(path)
@@ -219,92 +216,144 @@ func volumeOf(path string) (string, error) {
 }
 
 // pathForVolume is the path whose volume holds the file. A junction or
-// directory Link can spell a path on one drive while the file is on
-// another. The final path is used only when the drive letter changes.
-// A subst drive's final path is the host directory, so that path is
-// written back onto the subst letter.
+// directory Link is followed, even when the drive letter stays the same.
+// The Link target keeps the drive letter it names, so a Link onto a subst
+// drive stays on that drive and a Link onto the host directory behind it
+// stays on the host volume. A volume mount point is left in place.
 func pathForVolume(path string) string {
-	final, ok := finalPath(path)
-	if !ok {
-		dir, base := filepath.Dir(path), filepath.Base(path)
-		final, ok = finalPath(dir)
-		if ok {
-			final = filepath.Join(final, base)
-		}
-	}
+	walked, ok := followDirLinks(path)
 	if !ok {
 		return path
 	}
-	final = stripExtended(final)
-	if strings.EqualFold(filepath.VolumeName(final), filepath.VolumeName(path)) {
-		return path
-	}
-	if letter, rest, ok := substSplit(final); ok {
-		return letter + rest
-	}
-	return final
+	return walked
 }
 
-func finalPath(path string) (string, bool) {
+const (
+	fsctlGetReparsePoint = 0x000900A8
+	reparseMountPoint    = 0xA0000003
+	reparseSymlink       = 0xA000000C
+	maxReparse           = 16 * 1024
+	maxLinkHops          = 32
+)
+
+// followDirLinks replaces each junction or directory Link in path with
+// the target that Link names. A subst drive is a drive letter, not a
+// Link, so the letter stays.
+func followDirLinks(path string) (string, bool) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	abs = filepath.Clean(abs)
+	for range maxLinkHops {
+		next, changed := followOneLink(abs)
+		if !changed {
+			return abs, true
+		}
+		abs = next
+	}
+	return "", false
+}
+
+func followOneLink(path string) (string, bool) {
+	vol := filepath.VolumeName(path)
+	if vol == "" {
+		return path, false
+	}
+	rest := strings.TrimPrefix(path[len(vol):], `\`)
+	if rest == "" {
+		return path, false
+	}
+	parts := strings.Split(rest, `\`)
+	cur := strings.TrimRight(vol, `\`) + `\`
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		target, ok := dirLinkTarget(cur)
+		if !ok {
+			continue
+		}
+		next := target
+		if i+1 < len(parts) {
+			next = filepath.Join(append([]string{target}, parts[i+1:]...)...)
+		}
+		return filepath.Clean(next), true
+	}
+	return path, false
+}
+
+// dirLinkTarget is the directory a junction or directory Link names.
+// A volume mount point names a volume, and that mount stays the path.
+func dirLinkTarget(path string) (string, bool) {
 	p, err := syscall.UTF16PtrFromString(long(path))
 	if err != nil {
 		return "", false
 	}
-	h, err := syscall.CreateFile(p, 0, shareAll, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	attr, err := syscall.GetFileAttributes(p)
+	if err != nil || attr&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return "", false
+	}
+	h, err := syscall.CreateFile(p, fileReadAttributes, shareAll, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return "", false
 	}
 	defer func() { _ = syscall.CloseHandle(h) }()
-	buf := make([]uint16, 32768)
-	n, _, _ := getFinalPathNameByHandle.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
-	if n == 0 || int(n) >= len(buf) {
+	buf := make([]byte, maxReparse)
+	var n uint32
+	if err := syscall.DeviceIoControl(h, fsctlGetReparsePoint, nil, 0, &buf[0], uint32(len(buf)), &n, nil); err != nil {
 		return "", false
 	}
-	return syscall.UTF16ToString(buf[:n]), true
+	target, ok := reparseTarget(buf[:n])
+	if !ok || volumeGUID(target) {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), true
 }
 
-// substSplit rewrites a host path onto the subst drive that names that
-// directory. The longest matching drive wins.
-func substSplit(path string) (letter, rest string, ok bool) {
-	best := 0
-	for drive := byte('A'); drive <= 'Z'; drive++ {
-		target := dosTarget(string(drive) + ":")
-		if target == "" {
-			continue
-		}
-		if !strings.HasPrefix(strings.ToLower(path), strings.ToLower(target)) {
-			continue
-		}
-		if len(path) > len(target) && path[len(target)] != '\\' {
-			continue
-		}
-		if len(target) < best {
-			continue
-		}
-		best = len(target)
-		letter = string(drive) + ":"
-		rest = path[len(target):]
-		if rest == "" {
-			rest = `\`
-		}
-		ok = true
+func reparseTarget(buf []byte) (string, bool) {
+	if len(buf) < 16 {
+		return "", false
 	}
-	return letter, rest, ok
-}
-
-func dosTarget(letter string) string {
-	p, err := syscall.UTF16PtrFromString(letter)
-	if err != nil {
-		return ""
+	tag := binary.LittleEndian.Uint32(buf[0:4])
+	pathAt := 16
+	switch tag {
+	case reparseMountPoint:
+	case reparseSymlink:
+		if len(buf) < 20 {
+			return "", false
+		}
+		pathAt = 20
+	default:
+		return "", false
 	}
-	buf := make([]uint16, 1024)
-	n, _, _ := queryDosDevice.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	if n == 0 {
-		return ""
+	off := int(binary.LittleEndian.Uint16(buf[8:10]))
+	n := int(binary.LittleEndian.Uint16(buf[10:12]))
+	if n < 2 || pathAt+off+n > len(buf) || n%2 != 0 {
+		return "", false
 	}
-	target := syscall.UTF16ToString(buf)
+	chars := make([]uint16, n/2)
+	for i := range chars {
+		chars[i] = binary.LittleEndian.Uint16(buf[pathAt+off+i*2:])
+	}
+	target := syscall.UTF16ToString(chars)
 	target = strings.TrimPrefix(target, `\??\`)
-	return strings.TrimRight(target, `\`)
+	if strings.HasPrefix(strings.ToUpper(target), `UNC\`) {
+		target = `\\` + target[4:]
+	}
+	if target == "" {
+		return "", false
+	}
+	return target, true
+}
+
+func volumeGUID(target string) bool {
+	target = strings.TrimPrefix(target, `\\?\`)
+	return strings.HasPrefix(strings.ToLower(target), `volume{`)
 }
 
 func reportedVolume(path string) (string, error) {

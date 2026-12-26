@@ -506,6 +506,60 @@ func recycleInfo(t *testing.T, root string) []byte {
 	return data
 }
 
+func TestASameLetterLinkUsesTheTargetVolume(t *testing.T) {
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	target := letter + `:\`
+	if err := os.Mkdir(filepath.Join(dir, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app", "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "via")
+	linkTo(t, filepath.Join(target, "app"), link)
+	spelled := filepath.Join(link, "keep.txt")
+	if walked := pathForVolume(spelled); !strings.EqualFold(filepath.VolumeName(walked), letter+":") {
+		t.Fatalf("path for volume of %s is %s, want a path on %s", spelled, walked, target)
+	}
+	got, err := volumeOf(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(got, target) {
+		t.Fatalf("volume of %s is %s, want %s", spelled, got, target)
+	}
+}
+
+func TestALinkToASubstBackingDirectoryUsesTheHostVolume(t *testing.T) {
+	dir := t.TempDir()
+	letter := substTemp(t, dir)
+	real := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "via")
+	linkTo(t, dir, link)
+	spelled := filepath.Join(link, "keep.txt")
+	if walked := pathForVolume(spelled); strings.Contains(strings.ToLower(walked), `\via\`) {
+		t.Fatalf("path for volume of %s is %s, want the host directory", spelled, walked)
+	}
+	got, err := volumeOf(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := volumeOf(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(got, want) {
+		t.Fatalf("volume of %s is %s, want the host volume %s", spelled, got, want)
+	}
+	if strings.EqualFold(got, letter+`:\`) {
+		t.Fatalf("volume of %s is the subst drive %s:", spelled, letter)
+	}
+}
+
 func TestAMoveThroughALinkUsesTheTargetVolume(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	spelled := ownVolume(t)
