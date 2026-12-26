@@ -671,8 +671,9 @@ func mountOwnVolume(t *testing.T, mount string) {
 		}
 		detach := filepath.Join(dir, "detach.txt")
 		_ = os.WriteFile(detach, []byte("select vdisk file=\""+vhd+"\"\r\ndetach vdisk\r\n"), 0o644)
-		_ = exec.Command("diskpart", "/s", detach).Run()
-		waitFileFree(vhd)
+		if err := releaseVirtualDisk(vhd, detach); err != nil {
+			t.Errorf("the virtual disk stayed in use: %v", err)
+		}
 	})
 	out, err := exec.Command("diskpart", "/s", script).CombinedOutput()
 	if err != nil {
@@ -683,20 +684,21 @@ func mountOwnVolume(t *testing.T, mount string) {
 	}
 }
 
-// waitFileFree waits until path can be opened for writing, so the
-// temporary directory can remove it after the disk is detached.
-func waitFileFree(path string) {
-	for range 50 {
-		f, err := os.OpenFile(path, os.O_RDWR, 0)
-		if err == nil {
-			_ = f.Close()
-			return
+// releaseVirtualDisk detaches the disk and waits until its file can be
+// removed. diskpart can return before Windows releases the file.
+func releaseVirtualDisk(vhd, detach string) error {
+	var last error
+	for range 60 {
+		_ = exec.Command("diskpart", "/s", detach).Run()
+		_ = exec.Command("powershell", "-NoProfile", "-Command", "Dismount-DiskImage -ImagePath '"+vhd+"'").Run()
+		err := os.Remove(vhd)
+		if err == nil || os.IsNotExist(err) {
+			return nil
 		}
-		if os.IsNotExist(err) {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+		last = err
+		time.Sleep(500 * time.Millisecond)
 	}
+	return last
 }
 
 func volumeGUIDPath(t *testing.T, path string) string {
