@@ -193,11 +193,18 @@ func driveType(root string) (uintptr, error) {
 // volume a junction or directory Link leads to. On a subst drive it fails
 // for a file at the drive root, and for a file in a directory it returns
 // that directory. Neither is a mount point, and the Recycle Bin is at the
-// drive root, so that root is the volume.
+// drive root of the path GetVolumePathName reported, so a Link onto a
+// subst drive uses that drive and a Candidate spelled on the subst drive
+// uses the same root.
 func volumeOf(path string) (string, error) {
 	vol, err := reportedVolume(path)
 	if err == nil && mountPoint(vol) {
 		return vol, nil
+	}
+	if err == nil {
+		if drive := driveRoot(vol); drive != "" {
+			return drive, nil
+		}
 	}
 	if drive := driveRoot(path); drive != "" {
 		return drive, nil

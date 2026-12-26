@@ -514,20 +514,27 @@ func TestAMoveThroughALinkUsesTheTargetVolume(t *testing.T) {
 	if err := os.Mkdir(app, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	real := filepath.Join(app, "keep.txt")
+	inner := filepath.Join(app, "inner")
+	if err := os.Mkdir(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(inner, "keep.txt")
 	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(spelled, "via")
 	linkTo(t, app, link)
-	src := filepath.Join(link, "keep.txt")
+	// The Link is above the Root, which is how a caller spells a Root
+	// reached through a Link. A Link at the Root is refused.
+	root := filepath.Join(link, "inner")
+	src := filepath.Join(root, "keep.txt")
 	before := mustID(t, real)
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	putBack(t, link, src)
-	if err := bin(t).Move(link, src); err != nil {
+	putBack(t, root, src)
+	if err := bin(t).Move(root, src); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(real); !os.IsNotExist(err) {
@@ -537,7 +544,7 @@ func TestAMoveThroughALinkUsesTheTargetVolume(t *testing.T) {
 	if gotPath != abs {
 		t.Fatalf("record path = %q, want %s", gotPath, abs)
 	}
-	if err := bin(t).Restore(link, src); err != nil {
+	if err := bin(t).Restore(root, src); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(real)
