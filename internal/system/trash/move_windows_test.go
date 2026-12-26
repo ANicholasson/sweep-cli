@@ -622,16 +622,23 @@ func TestAMountedFolderInGUIDFormKeepsTheMountedVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.EqualFold(got, want) {
+	if !sameVolume(t, got, want) {
 		t.Fatalf("volume of %s is %s, want the mounted volume %s", spelled, got, want)
 	}
 	parent, err := volumeOf(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.EqualFold(got, parent) {
+	if sameVolume(t, got, parent) {
 		t.Fatalf("volume of %s is the parent volume %s", spelled, parent)
 	}
+}
+
+// sameVolume reports whether two mount paths name the same volume. One
+// path may be GUID form and the other a drive-letter path.
+func sameVolume(t *testing.T, a, b string) bool {
+	t.Helper()
+	return strings.EqualFold(volumeGUIDName(t, a), volumeGUIDName(t, b))
 }
 
 // mountOwnVolume mounts a volume this test created at mount. The volume
@@ -651,13 +658,7 @@ func mountOwnVolume(t *testing.T, mount string) {
 	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("diskpart", "/s", script).CombinedOutput()
-	if err != nil {
-		if os.Getenv("CI") == "" {
-			t.Skipf("diskpart: %v: %s", err, out)
-		}
-		t.Fatalf("diskpart: %v: %s", err, out)
-	}
+	// Detach even when a later diskpart step fails after the disk is attached.
 	t.Cleanup(func() {
 		point := mount
 		if !strings.HasSuffix(point, `\`) {
@@ -671,6 +672,13 @@ func mountOwnVolume(t *testing.T, mount string) {
 		_ = os.WriteFile(detach, []byte("select vdisk file=\""+vhd+"\"\r\ndetach vdisk\r\n"), 0o644)
 		_ = exec.Command("diskpart", "/s", detach).Run()
 	})
+	out, err := exec.Command("diskpart", "/s", script).CombinedOutput()
+	if err != nil {
+		if os.Getenv("CI") == "" {
+			t.Skipf("diskpart: %v: %s", err, out)
+		}
+		t.Fatalf("diskpart: %v: %s", err, out)
+	}
 }
 
 func volumeGUIDPath(t *testing.T, path string) string {
