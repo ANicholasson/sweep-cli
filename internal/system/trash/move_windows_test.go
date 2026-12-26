@@ -576,6 +576,79 @@ func TestAVolumeRootNamesTheVolumeAndAFolderDoesNot(t *testing.T) {
 	}
 }
 
+func TestAVolumeGUIDRootStaysTheVolumeRoot(t *testing.T) {
+	root := `\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`
+	if got := guidRoot(root); !strings.EqualFold(got, root) {
+		t.Fatalf("volume root %s became %s", root, got)
+	}
+	if got := guidRoot(root + `mnt\`); got != "" {
+		t.Fatalf("folder under the volume GUID became %s", got)
+	}
+}
+
+func TestAMountedFolderInGUIDFormKeepsTheMountedVolume(t *testing.T) {
+	dir := t.TempDir()
+	mount := filepath.Join(dir, "mnt")
+	if err := os.Mkdir(mount, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	volume := volumeGUIDName(t, filepath.VolumeName(dir)+`\`)
+	mountVolume(t, mount, volume)
+	real := filepath.Join(mount, "keep.txt")
+	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "via")
+	junctionTo(t, volume+`mnt`, link)
+	spelled := filepath.Join(link, "keep.txt")
+	got, err := volumeOf(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := volumeOf(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(got, want) {
+		t.Fatalf("volume of %s is %s, want the mounted volume %s", spelled, got, want)
+	}
+	parent, err := volumeOf(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.EqualFold(got, parent) {
+		t.Fatalf("volume of %s is the parent volume %s", spelled, parent)
+	}
+}
+
+func mountVolume(t *testing.T, mount, volume string) {
+	t.Helper()
+	point := mount
+	if !strings.HasSuffix(point, `\`) {
+		point += `\`
+	}
+	p, err := syscall.UTF16PtrFromString(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := syscall.UTF16PtrFromString(volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("SetVolumeMountPointW")
+	r, _, callErr := proc.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(v)))
+	if r == 0 {
+		if os.Getenv("CI") == "" {
+			t.Skipf("SetVolumeMountPoint: %v", callErr)
+		}
+		t.Fatal(callErr)
+	}
+	t.Cleanup(func() {
+		del := syscall.NewLazyDLL("kernel32.dll").NewProc("DeleteVolumeMountPointW")
+		_, _, _ = del.Call(uintptr(unsafe.Pointer(p)))
+	})
+}
+
 func TestALinkToAFolderUnderAVolumeGUIDUsesThatVolume(t *testing.T) {
 	dir := t.TempDir()
 	app := filepath.Join(dir, "app")

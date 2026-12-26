@@ -202,12 +202,20 @@ func volumeOf(path string) (string, error) {
 		return vol, nil
 	}
 	if err == nil {
+		// A folder under a volume GUID that is not a mount point belongs
+		// to that volume. A mounted folder was returned above.
+		if root := guidVolumeOfFolder(vol); root != "" {
+			return root, nil
+		}
 		if drive := driveRoot(vol); drive != "" {
 			return drive, nil
 		}
 	}
 	if drive := driveRoot(path); drive != "" {
 		return drive, nil
+	}
+	if root := guidVolumeOfFolder(path); root != "" {
+		return root, nil
 	}
 	if err != nil {
 		return "", err
@@ -383,14 +391,30 @@ func reportedVolume(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	vol = stripExtended(vol)
+	vol = volumeMountPath(vol)
 	if vol == "" {
 		return "", fmt.Errorf("%s has no volume", path)
+	}
+	return vol, nil
+}
+
+// volumeMountPath is the form mountPoint can read. A volume GUID keeps
+// the \\?\ prefix. Stripping that prefix makes a mounted folder look like
+// an ordinary directory, and the parent volume is chosen instead.
+func volumeMountPath(vol string) string {
+	if vol == "" {
+		return ""
+	}
+	trimmed := stripExtended(vol)
+	if strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		vol = `\\?\` + trimmed
+	} else {
+		vol = trimmed
 	}
 	if !strings.HasSuffix(vol, `\`) {
 		vol += `\`
 	}
-	return vol, nil
+	return vol
 }
 
 // driveRoot is the drive or share that path lives on, with a trailing separator.
@@ -411,13 +435,35 @@ func driveRoot(path string) string {
 	return strings.TrimRight(vol, `\`) + `\`
 }
 
+// guidRoot is the volume root of a path spelled with a volume GUID. A
+// folder under that GUID is not rewritten here: volumeOf asks mountPoint
+// first, and a mounted folder stays the mounted volume.
+func guidVolumeOfFolder(path string) string {
+	path = volumeMountPath(path)
+	trimmed := strings.TrimPrefix(path, `\\?\`)
+	if !strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		return ""
+	}
+	if mountPoint(path) {
+		return path
+	}
+	name, _, _ := strings.Cut(trimmed, `\`)
+	if name == "" {
+		return ""
+	}
+	return `\\?\` + name + `\`
+}
+
 func guidRoot(path string) string {
 	path = strings.TrimPrefix(path, `\\?\`)
 	if !strings.HasPrefix(strings.ToLower(path), `volume{`) {
 		return ""
 	}
-	name, _, _ := strings.Cut(path, `\`)
+	name, rest, _ := strings.Cut(path, `\`)
 	if name == "" {
+		return ""
+	}
+	if strings.TrimRight(rest, `\`) != "" {
 		return ""
 	}
 	return `\\?\` + name + `\`
@@ -426,6 +472,7 @@ func guidRoot(path string) string {
 // mountPoint reports whether vol is a volume mount point. vol has a
 // trailing separator, which the call requires.
 func mountPoint(vol string) bool {
+	vol = volumeMountPath(vol)
 	p, err := syscall.UTF16PtrFromString(long(vol))
 	if err != nil {
 		return false
