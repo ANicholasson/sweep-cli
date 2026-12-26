@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -671,6 +672,7 @@ func mountOwnVolume(t *testing.T, mount string) {
 		detach := filepath.Join(dir, "detach.txt")
 		_ = os.WriteFile(detach, []byte("select vdisk file=\""+vhd+"\"\r\ndetach vdisk\r\n"), 0o644)
 		_ = exec.Command("diskpart", "/s", detach).Run()
+		waitFileFree(vhd)
 	})
 	out, err := exec.Command("diskpart", "/s", script).CombinedOutput()
 	if err != nil {
@@ -678,6 +680,22 @@ func mountOwnVolume(t *testing.T, mount string) {
 			t.Skipf("diskpart: %v: %s", err, out)
 		}
 		t.Fatalf("diskpart: %v: %s", err, out)
+	}
+}
+
+// waitFileFree waits until path can be opened for writing, so the
+// temporary directory can remove it after the disk is detached.
+func waitFileFree(path string) {
+	for range 50 {
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err == nil {
+			_ = f.Close()
+			return
+		}
+		if os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 

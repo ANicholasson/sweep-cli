@@ -35,6 +35,7 @@ const (
 var (
 	getVolumePathName                = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumePathNameW")
 	getVolumeNameForVolumeMountPoint = syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumeNameForVolumeMountPointW")
+	queryDosDevice                   = syscall.NewLazyDLL("kernel32.dll").NewProc("QueryDosDeviceW")
 	getDriveType                     = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW")
 	setFileAttributes                = syscall.NewLazyDLL("kernel32.dll").NewProc("SetFileAttributesW")
 	shChangeNotify                   = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
@@ -199,13 +200,13 @@ func volumeOf(path string) (string, error) {
 	path = pathForVolume(path)
 	vol, err := reportedVolume(path)
 	if err == nil && mountPoint(vol) {
-		return vol, nil
+		return preferDriveRoot(vol), nil
 	}
 	if err == nil {
 		// A folder under a volume GUID that is not a mount point belongs
 		// to that volume. A mounted folder was returned above.
 		if root := guidVolumeOfFolder(vol); root != "" {
-			return root, nil
+			return preferDriveRoot(root), nil
 		}
 		if drive := driveRoot(vol); drive != "" {
 			return drive, nil
@@ -215,7 +216,7 @@ func volumeOf(path string) (string, error) {
 		return drive, nil
 	}
 	if root := guidVolumeOfFolder(path); root != "" {
-		return root, nil
+		return preferDriveRoot(root), nil
 	}
 	if err != nil {
 		return "", err
@@ -452,6 +453,69 @@ func guidVolumeOfFolder(path string) string {
 		return ""
 	}
 	return `\\?\` + name + `\`
+}
+
+// preferDriveRoot returns the drive letter of a volume GUID root when that
+// volume has a letter that is not a subst drive. A folder mount stays the
+// mount path. A path spelled on a subst drive never reaches this, because
+// that path keeps its letter.
+func preferDriveRoot(vol string) string {
+	vol = volumeMountPath(vol)
+	if !volumeRoot(vol) {
+		return vol
+	}
+	for letter := byte('A'); letter <= 'Z'; letter++ {
+		root := string(letter) + `:\`
+		if !strings.EqualFold(volumeGUIDOf(root), vol) {
+			continue
+		}
+		if substLetter(string(letter) + ":") {
+			continue
+		}
+		return root
+	}
+	return vol
+}
+
+func volumeGUIDOf(root string) string {
+	p, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, 128)
+	r, _, _ := getVolumeNameForVolumeMountPoint.Call(
+		uintptr(unsafe.Pointer(p)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if r == 0 {
+		return ""
+	}
+	name := syscall.UTF16ToString(buf)
+	if name != "" && !strings.HasSuffix(name, `\`) {
+		name += `\`
+	}
+	return name
+}
+
+func substLetter(letter string) bool {
+	target := dosTarget(letter)
+	return len(target) >= 2 && target[1] == ':'
+}
+
+func dosTarget(letter string) string {
+	p, err := syscall.UTF16PtrFromString(letter)
+	if err != nil {
+		return ""
+	}
+	buf := make([]uint16, 1024)
+	n, _, _ := queryDosDevice.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	target := syscall.UTF16ToString(buf)
+	target = strings.TrimPrefix(target, `\??\`)
+	return strings.TrimRight(target, `\`)
 }
 
 func guidRoot(path string) string {
