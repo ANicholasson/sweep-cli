@@ -219,7 +219,9 @@ func volumeOf(path string) (string, error) {
 // directory Link is followed, even when the drive letter stays the same.
 // The Link target keeps the drive letter it names, so a Link onto a subst
 // drive stays on that drive and a Link onto the host directory behind it
-// stays on the host volume. A volume mount point is left in place.
+// stays on the host volume. A Link whose target is a folder under a volume
+// GUID is followed. A volume mount point, which names the volume root, is
+// left in place.
 func pathForVolume(path string) string {
 	walked, ok := followDirLinks(path)
 	if !ok {
@@ -285,7 +287,8 @@ func followOneLink(path string) (string, bool) {
 }
 
 // dirLinkTarget is the directory a junction or directory Link names.
-// A volume mount point names a volume, and that mount stays the path.
+// A volume mount point names the volume root, and that mount stays the
+// path. A Link that names a folder under a volume GUID is followed.
 func dirLinkTarget(path string) (string, bool) {
 	p, err := syscall.UTF16PtrFromString(long(path))
 	if err != nil {
@@ -306,9 +309,10 @@ func dirLinkTarget(path string) (string, bool) {
 		return "", false
 	}
 	target, ok := reparseTarget(buf[:n])
-	if !ok || volumeGUID(target) {
+	if !ok || volumeRoot(target) {
 		return "", false
 	}
+	target = guidPath(target)
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(path), target)
 	}
@@ -351,9 +355,24 @@ func reparseTarget(buf []byte) (string, bool) {
 	return target, true
 }
 
-func volumeGUID(target string) bool {
+// volumeRoot reports whether target names a volume itself. A volume mount
+// point does that. A folder under the volume GUID is a longer path.
+func volumeRoot(target string) bool {
 	target = strings.TrimPrefix(target, `\\?\`)
-	return strings.HasPrefix(strings.ToLower(target), `volume{`)
+	target = strings.TrimRight(target, `\`)
+	if !strings.HasPrefix(strings.ToLower(target), `volume{`) {
+		return false
+	}
+	return !strings.Contains(target, `\`)
+}
+
+// guidPath keeps the prefix GetVolumePathName needs for a volume GUID.
+func guidPath(target string) string {
+	trimmed := strings.TrimPrefix(target, `\\?\`)
+	if strings.HasPrefix(strings.ToLower(trimmed), `volume{`) {
+		return `\\?\` + trimmed
+	}
+	return target
 }
 
 func reportedVolume(path string) (string, error) {
@@ -376,6 +395,9 @@ func reportedVolume(path string) (string, error) {
 
 // driveRoot is the drive or share that path lives on, with a trailing separator.
 func driveRoot(path string) string {
+	if root := guidRoot(path); root != "" {
+		return root
+	}
 	vol := filepath.VolumeName(stripExtended(path))
 	if vol == "" {
 		return ""
@@ -387,6 +409,18 @@ func driveRoot(path string) string {
 		return vol + `\`
 	}
 	return strings.TrimRight(vol, `\`) + `\`
+}
+
+func guidRoot(path string) string {
+	path = strings.TrimPrefix(path, `\\?\`)
+	if !strings.HasPrefix(strings.ToLower(path), `volume{`) {
+		return ""
+	}
+	name, _, _ := strings.Cut(path, `\`)
+	if name == "" {
+		return ""
+	}
+	return `\\?\` + name + `\`
 }
 
 // mountPoint reports whether vol is a volume mount point. vol has a

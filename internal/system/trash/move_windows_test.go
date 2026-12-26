@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"unicode/utf16"
+	"unsafe"
 
 	"github.com/ANicholasson/sweep-cli/internal/domain/clean"
 	"github.com/ANicholasson/sweep-cli/internal/domain/scan"
@@ -557,6 +558,87 @@ func TestALinkToASubstBackingDirectoryUsesTheHostVolume(t *testing.T) {
 	}
 	if strings.EqualFold(got, letter+`:\`) {
 		t.Fatalf("volume of %s is the subst drive %s:", spelled, letter)
+	}
+}
+
+func TestAVolumeRootNamesTheVolumeAndAFolderDoesNot(t *testing.T) {
+	if !volumeRoot(`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\`) {
+		t.Fatal("a volume GUID root was not treated as the volume")
+	}
+	if !volumeRoot(`Volume{01234567-89ab-cdef-0123-456789abcdef}`) {
+		t.Fatal("a volume GUID with no folder was not treated as the volume")
+	}
+	if volumeRoot(`\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\app`) {
+		t.Fatal("a folder under a volume GUID was treated as the volume root")
+	}
+	if volumeRoot(`C:\app`) {
+		t.Fatal("a drive path was treated as a volume GUID root")
+	}
+}
+
+func TestALinkToAFolderUnderAVolumeGUIDUsesThatVolume(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(app, "keep.txt")
+	if err := os.WriteFile(real, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	guid := volumeGUIDName(t, filepath.VolumeName(dir)+`\`)
+	link := filepath.Join(t.TempDir(), "via")
+	junctionTo(t, guid+`app`, link)
+	spelled := filepath.Join(link, "keep.txt")
+	if walked := pathForVolume(spelled); strings.Contains(strings.ToLower(walked), `\via\`) {
+		t.Fatalf("path for volume of %s is %s, want the folder under the volume GUID", spelled, walked)
+	}
+	got, err := volumeOf(spelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := volumeOf(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(got, want) {
+		t.Fatalf("volume of %s is %s, want %s", spelled, got, want)
+	}
+}
+
+func volumeGUIDName(t *testing.T, root string) string {
+	t.Helper()
+	p, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 128)
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("GetVolumeNameForVolumeMountPointW")
+	r, _, callErr := proc.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if r == 0 {
+		t.Fatal(callErr)
+	}
+	name := syscall.UTF16ToString(buf)
+	if name == "" {
+		t.Fatalf("%s has no volume GUID", root)
+	}
+	if !strings.HasSuffix(name, `\`) {
+		name += `\`
+	}
+	return name
+}
+
+func junctionTo(t *testing.T, target, link string) {
+	t.Helper()
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+	if err != nil {
+		if os.Getenv("CI") == "" {
+			t.Skipf("mklink /J: %v: %s", err, out)
+		}
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("junction %s was not created: %v: %s", link, err, out)
 	}
 }
 
